@@ -1,0 +1,27 @@
+STRUCTURE OF THE PROJECT:
+
+knowledgehub-ai/
+
+backend/
+    app/
+        api/
+        services/
+        ingestion/
+        retrieval/
+        generation/
+        evaluation/
+        database/
+        models/
+        utils/
+
+frontend/
+    src/
+        components/
+        pages/
+        hooks/
+        services/
+
+docs/
+tests/
+docker/
+scripts/
