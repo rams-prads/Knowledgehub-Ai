@@ -1,17 +1,15 @@
-from pathlib import Path
-
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-BASE_DIR = Path(__file__).resolve().parent.parent.parent
 
 class Settings(BaseSettings):
-    app_name: str
-    debug: bool
-    api_version: str
+    APP_NAME: str
+    DEBUG: bool
+    API_VERSION: str
+    DATABASE_URL: str
 
     model_config = SettingsConfigDict(
-        env_file=BASE_DIR / ".env",
-        env_file_encoding="utf-8",
+        env_file=".env"
     )
+
 
 settings = Settings()

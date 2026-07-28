@@ -5,17 +5,19 @@ from sqlalchemy.orm import Session
 
 from app.models.document import Document
 from app.services.storage_service import StorageService
+from app.services.chunking_service import ChunkingService
+from app.services.parser_service import ParserService
+from app.services.embedding_service import EmbeddingService
 
 
 class DocumentService:
     def __init__(self):
         self.storage = StorageService()
+        self.parser = ParserService()
+        self.chunker= ChunkingService()
+        self.embedding = EmbeddingService()
 
-    def upload_document(
-        self,
-        file: UploadFile,
-        db: Session,
-    ):
+    def upload_document(self,file: UploadFile, db: Session,):
         # Save the uploaded file
         stored_file = self.storage.save_file(file)
 
@@ -32,5 +34,14 @@ class DocumentService:
         db.add(document)
         db.commit()
         db.refresh(document)
+
+        text = self.parser.extract_text(document.file_path)
+
+        chunks = self.chunker.chunk_text(text)
+
+        print("\nGenerated Chunks:\n")
+
+        for chunk in chunks:
+            print(chunk)
 
         return document
