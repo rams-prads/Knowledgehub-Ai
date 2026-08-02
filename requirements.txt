@@ -3,4 +3,4 @@ uvicorn
 python-dotenv
 pydantic-settings
 python-multipart
-sqlalchemy~
+sqlalchemy

@@ -10,7 +10,7 @@ class ChunkingService:
         chunks = []
 
         start = 0
-        chunk_number = 1
+        chunk_index = 0
 
         while start < len(text):
 
@@ -18,14 +18,16 @@ class ChunkingService:
 
             chunk = text[start:end]
 
-            chunks.append({
-                "chunk_number": chunk_number,
-                "text": chunk
-            })
+            chunks.append(
+                {
+                    "chunk_index": chunk_index,
+                    "text": chunk,
+                }
+            )
 
             start += chunk_size - chunk_overlap
-            chunk_number += 1
-    
+            chunk_index += 1
+
         if len(chunks) > 1:
 
             last_chunk = chunks[-1]

@@ -4,8 +4,8 @@ from app.api.router import api_router
 from app.core.config import settings
 
 app = FastAPI(
-    title=settings.app_name,
-    version=settings.api_version,
+    title=settings.APP_NAME,
+    version=settings.API_VERSION,
 )
 
 app.include_router(api_router)

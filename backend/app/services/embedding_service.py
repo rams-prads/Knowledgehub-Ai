@@ -13,16 +13,11 @@ class EmbeddingService:
 
         print("Embedding model loaded!")
 
-    def generate_embeddings(self, chunks: list):
+    def generate_embedding(
+        self,
+        text: str,
+    ) -> list[float]:
 
-        texts = []
+        embedding = self.model.encode(text)
 
-        for chunk in chunks:
-            texts.append(chunk["text"])
-
-        embeddings = self.model.encode(texts)
-
-        for chunk, embedding in zip(chunks, embeddings):
-            chunk["embedding"] = embedding.tolist()
-
-        return chunks
+        return embedding.tolist()

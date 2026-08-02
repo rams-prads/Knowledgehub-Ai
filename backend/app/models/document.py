@@ -1,6 +1,6 @@
 from sqlalchemy import Column, String, DateTime
 from datetime import datetime
-
+from sqlalchemy.orm import relationship
 from app.database.database import Base
 
 
@@ -21,3 +21,6 @@ class Document(Base):
         DateTime,
         default=datetime.utcnow,
     )
+    chunks = relationship("Chunk",
+    back_populates="document",
+    cascade="all, delete-orphan")

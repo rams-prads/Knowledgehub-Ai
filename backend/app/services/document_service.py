@@ -8,6 +8,7 @@ from app.services.storage_service import StorageService
 from app.services.chunking_service import ChunkingService
 from app.services.parser_service import ParserService
 from app.services.embedding_service import EmbeddingService
+from app.services.chunk_service import ChunkService
 
 
 class DocumentService:
@@ -15,13 +16,18 @@ class DocumentService:
         self.storage = StorageService()
         self.parser = ParserService()
         self.chunker= ChunkingService()
+        self.chunk_service = ChunkService()
         self.embedding = EmbeddingService()
 
-    def upload_document(self,file: UploadFile, db: Session,):
-        # Save the uploaded file
+    def upload_document(
+        self,
+        file: UploadFile,
+        db: Session,
+    ):
+        # Save uploaded file
         stored_file = self.storage.save_file(file)
 
-        # Create a new database record
+        # Create document record
         document = Document(
             id=f"doc_{uuid4().hex}",
             original_filename=stored_file["original_filename"],
@@ -30,18 +36,30 @@ class DocumentService:
             status="uploaded",
         )
 
-        # Save the record to the database
+        # Save document
         db.add(document)
         db.commit()
         db.refresh(document)
 
+        # Extract text from PDF
         text = self.parser.extract_text(document.file_path)
 
+        # Split text into chunks
         chunks = self.chunker.chunk_text(text)
 
-        print("\nGenerated Chunks:\n")
+        # Save chunks
+        chunk_records = self.chunk_service.create_chunks(
+            document_id=document.id,
+            chunks=chunks,
+            db=db,
+        )
 
-        for chunk in chunks:
-            print(chunk)
+        for chunk in chunk_records:
+
+            chunk.embedding = self.embedding.generate_embedding(
+                chunk.text
+            )
+
+        db.commit()
 
         return document
