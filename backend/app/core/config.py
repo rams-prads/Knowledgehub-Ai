@@ -6,6 +6,7 @@ class Settings(BaseSettings):
     DEBUG: bool
     API_VERSION: str
     DATABASE_URL: str
+    GEMINI_API_KEY: str
 
     model_config = SettingsConfigDict(
         env_file=".env"
