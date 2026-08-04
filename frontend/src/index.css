@@ -1,24 +1,24 @@
 :root {
   color-scheme: light;
 
-  --kh-bg: #f6f6fb;
+  --kh-bg: #fafafa;
   --kh-surface: #ffffff;
-  --kh-surface-muted: #f1f1f7;
-  --kh-border: #e5e4ef;
-  --kh-text: #1c1b26;
-  --kh-text-muted: #6b6a7c;
-  --kh-text-faint: #9a99ab;
+  --kh-surface-muted: #f2f2f2;
+  --kh-border: #e4e4e4;
+  --kh-text: #111111;
+  --kh-text-muted: #5f5f5f;
+  --kh-text-faint: #9b9b9b;
 
-  --kh-accent: #6d28d9;
-  --kh-accent-strong: #5b21b6;
+  --kh-accent: #111111;
+  --kh-accent-strong: #000000;
   --kh-accent-contrast: #ffffff;
-  --kh-accent-soft: rgba(109, 40, 217, 0.1);
-  --kh-accent-soft-strong: rgba(109, 40, 217, 0.18);
+  --kh-accent-soft: rgba(0, 0, 0, 0.06);
+  --kh-accent-soft-strong: rgba(0, 0, 0, 0.12);
 
-  --kh-success: #157f3d;
-  --kh-success-soft: rgba(21, 127, 61, 0.12);
-  --kh-danger: #c0271c;
-  --kh-danger-soft: rgba(192, 39, 28, 0.1);
+  --kh-success: #111111;
+  --kh-success-soft: rgba(0, 0, 0, 0.06);
+  --kh-danger: #111111;
+  --kh-danger-soft: rgba(0, 0, 0, 0.09);
 
   --kh-radius-sm: 8px;
   --kh-radius-md: 12px;
@@ -36,24 +36,24 @@
   :root {
     color-scheme: dark;
 
-    --kh-bg: #131319;
-    --kh-surface: #1b1b24;
-    --kh-surface-muted: #23232e;
-    --kh-border: #313140;
-    --kh-text: #eeeef2;
-    --kh-text-muted: #a3a2b3;
-    --kh-text-faint: #6f6e80;
+    --kh-bg: #0d0d0d;
+    --kh-surface: #161616;
+    --kh-surface-muted: #212121;
+    --kh-border: #303030;
+    --kh-text: #f2f2f2;
+    --kh-text-muted: #a3a3a3;
+    --kh-text-faint: #6e6e6e;
 
-    --kh-accent: #a78bfa;
-    --kh-accent-strong: #c4b5fd;
-    --kh-accent-contrast: #1c1330;
-    --kh-accent-soft: rgba(167, 139, 250, 0.16);
-    --kh-accent-soft-strong: rgba(167, 139, 250, 0.26);
+    --kh-accent: #f5f5f5;
+    --kh-accent-strong: #ffffff;
+    --kh-accent-contrast: #111111;
+    --kh-accent-soft: rgba(255, 255, 255, 0.08);
+    --kh-accent-soft-strong: rgba(255, 255, 255, 0.16);
 
-    --kh-success: #4ade80;
-    --kh-success-soft: rgba(74, 222, 128, 0.14);
-    --kh-danger: #f87171;
-    --kh-danger-soft: rgba(248, 113, 113, 0.14);
+    --kh-success: #f2f2f2;
+    --kh-success-soft: rgba(255, 255, 255, 0.08);
+    --kh-danger: #f2f2f2;
+    --kh-danger-soft: rgba(255, 255, 255, 0.12);
 
     --kh-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
     --kh-shadow-md: 0 12px 28px rgba(0, 0, 0, 0.45);
