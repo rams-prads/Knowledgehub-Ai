@@ -24,6 +24,7 @@ def search(
         db=db,
         top_k=request.top_k,
         document_id=request.document_id,
+        document_ids=request.document_ids,
     )
 
     return [

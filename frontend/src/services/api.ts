@@ -19,14 +19,20 @@ export async function uploadDocument(file: File): Promise<DocumentRecord> {
   return response.data;
 }
 
+export interface ChatScopeOptions {
+  documentId?: string;
+  documentIds?: string[];
+}
+
 export async function sendChatMessage(
   query: string,
-  documentId?: string,
+  scope: ChatScopeOptions = {},
 ): Promise<ChatResponse> {
   const response = await api.post<ChatResponse>("/chat", {
     query,
     top_k: 5,
-    document_id: documentId || null,
+    document_id: scope.documentId ?? null,
+    document_ids: scope.documentIds ?? null,
   });
 
   return response.data;

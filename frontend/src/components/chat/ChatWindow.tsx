@@ -2,13 +2,14 @@ import { FileText, MessageSquareText } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { sendChatMessage } from "../../services/api";
-import type { ChatMessageRecord, DocumentRecord } from "../../types/api";
+import type { ChatMessageRecord, DocumentRecord, RetrievalScope } from "../../types/api";
 import ChatInput from "./ChatInput";
 import ChatMessage from "./ChatMessage";
 
 interface ChatWindowProps {
   activeDocumentId: string | null;
   documents: DocumentRecord[];
+  retrievalScope: RetrievalScope;
 }
 
 const welcomeMessage: ChatMessageRecord = {
@@ -18,7 +19,11 @@ const welcomeMessage: ChatMessageRecord = {
     "Hi. I am ready to answer questions from your indexed documents. Upload a PDF if you want to add new material, or ask directly if your PostgreSQL database already has documents.",
 };
 
-export default function ChatWindow({ activeDocumentId, documents }: ChatWindowProps) {
+export default function ChatWindow({
+  activeDocumentId,
+  documents,
+  retrievalScope,
+}: ChatWindowProps) {
   const [messages, setMessages] = useState<ChatMessageRecord[]>([welcomeMessage]);
   const [isSending, setIsSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -42,7 +47,14 @@ export default function ChatWindow({ activeDocumentId, documents }: ChatWindowPr
     setError(null);
 
     try {
-      const response = await sendChatMessage(message, activeDocumentId || undefined);
+      const response = await sendChatMessage(
+        message,
+        activeDocumentId
+          ? { documentId: activeDocumentId }
+          : retrievalScope === "session"
+            ? { documentIds: documents.map((document) => document.id) }
+            : {},
+      );
       const assistantMessage: ChatMessageRecord = {
         id: crypto.randomUUID(),
         role: "assistant",
@@ -71,7 +83,13 @@ export default function ChatWindow({ activeDocumentId, documents }: ChatWindowPr
           </div>
           <div>
             <h3>Knowledge chat</h3>
-            <p>{activeDocument ? activeDocument.original_filename : "Searching all indexed documents"}</p>
+            <p>
+              {activeDocument
+                ? activeDocument.original_filename
+                : retrievalScope === "session"
+                  ? `Searching ${documents.length} uploaded document${documents.length === 1 ? "" : "s"}`
+                  : "Searching the whole database"}
+            </p>
           </div>
         </div>
 

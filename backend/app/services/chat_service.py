@@ -21,6 +21,7 @@ class ChatService:
         db: Session,
         top_k: int = 5,
         document_id: str | None = None,
+        document_ids: list[str] | None = None,
     ):
 
         # Step 1: Retrieve relevant chunks
@@ -29,6 +30,7 @@ class ChatService:
             db=db,
             top_k=top_k,
             document_id=document_id,
+            document_ids=document_ids,
         )
         if not chunks:
             return {

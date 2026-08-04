@@ -1,3 +1,5 @@
+export type RetrievalScope = "session" | "database";
+
 export interface DocumentRecord {
   id: string;
   original_filename: string;

@@ -5,13 +5,14 @@ import type { ReactNode } from "react";
 import ChatWindow from "./components/chat/ChatWindow";
 import UploadPanel from "./components/upload/UploadPanel";
 import { getHealth } from "./services/api";
-import type { DocumentRecord } from "./types/api";
+import type { DocumentRecord, RetrievalScope } from "./types/api";
 import "./App.css";
 
 type AppTab = "upload" | "chat";
 type BackendStatus = "checking" | "healthy" | "offline";
 
 const documentsStorageKey = "knowledgehub.documents";
+const scopeStorageKey = "knowledgehub.retrievalScope";
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<AppTab>("upload");
@@ -29,10 +30,17 @@ export default function App() {
   });
   const [activeDocumentId, setActiveDocumentId] = useState<string | null>(null);
   const [backendStatus, setBackendStatus] = useState<BackendStatus>("checking");
+  const [retrievalScope, setRetrievalScope] = useState<RetrievalScope>(() =>
+    window.localStorage.getItem(scopeStorageKey) === "session" ? "session" : "database",
+  );
 
   useEffect(() => {
     window.localStorage.setItem(documentsStorageKey, JSON.stringify(documents));
   }, [documents]);
+
+  useEffect(() => {
+    window.localStorage.setItem(scopeStorageKey, retrievalScope);
+  }, [retrievalScope]);
 
   useEffect(() => {
     let isMounted = true;
@@ -128,11 +136,17 @@ export default function App() {
             <UploadPanel
               activeDocumentId={activeDocumentId}
               documents={documents}
+              retrievalScope={retrievalScope}
               onDocumentUploaded={handleDocumentUploaded}
               onSelectDocument={setActiveDocumentId}
+              onScopeChange={setRetrievalScope}
             />
           ) : (
-            <ChatWindow activeDocumentId={activeDocumentId} documents={documents} />
+            <ChatWindow
+              activeDocumentId={activeDocumentId}
+              documents={documents}
+              retrievalScope={retrievalScope}
+            />
           )}
         </section>
       </main>

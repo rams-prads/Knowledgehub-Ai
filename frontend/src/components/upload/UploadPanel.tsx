@@ -1,28 +1,34 @@
 import {
   AlertCircle,
   CheckCircle2,
+  Database,
   FileCheck2,
   FileText,
+  FolderOpen,
   Loader2,
   Upload,
 } from "lucide-react";
 import { useRef, useState } from "react";
 
 import { uploadDocument } from "../../services/api";
-import type { DocumentRecord } from "../../types/api";
+import type { DocumentRecord, RetrievalScope } from "../../types/api";
 
 interface UploadPanelProps {
   documents: DocumentRecord[];
   activeDocumentId: string | null;
+  retrievalScope: RetrievalScope;
   onDocumentUploaded: (document: DocumentRecord) => void;
   onSelectDocument: (documentId: string | null) => void;
+  onScopeChange: (scope: RetrievalScope) => void;
 }
 
 export default function UploadPanel({
   documents,
   activeDocumentId,
+  retrievalScope,
   onDocumentUploaded,
   onSelectDocument,
+  onScopeChange,
 }: UploadPanelProps) {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [isDragging, setIsDragging] = useState(false);
@@ -129,10 +135,46 @@ export default function UploadPanel({
       </section>
 
       <aside className="documents-panel">
+        <div className="scope-section">
+          <h3>Chat scope</h3>
+          <p>Choose what the assistant searches when answering.</p>
+
+          <div className="scope-toggle" role="radiogroup" aria-label="Chat retrieval scope">
+            <button
+              aria-checked={retrievalScope === "session"}
+              className={retrievalScope === "session" ? "is-selected" : ""}
+              role="radio"
+              type="button"
+              onClick={() => onScopeChange("session")}
+            >
+              <FolderOpen size={18} />
+              <span className="scope-name">Uploaded files only</span>
+              <span className="scope-hint">
+                Just the {documents.length} document{documents.length === 1 ? "" : "s"} uploaded
+                from this browser
+              </span>
+            </button>
+
+            <button
+              aria-checked={retrievalScope === "database"}
+              className={retrievalScope === "database" ? "is-selected" : ""}
+              role="radio"
+              type="button"
+              onClick={() => onScopeChange("database")}
+            >
+              <Database size={18} />
+              <span className="scope-name">Whole database</span>
+              <span className="scope-hint">
+                Every document indexed in PostgreSQL, including older uploads
+              </span>
+            </button>
+          </div>
+        </div>
+
         <div className="documents-header">
           <div>
             <h3>Documents</h3>
-            <p>Select scope for chat.</p>
+            <p>Optionally narrow chat to one file.</p>
           </div>
 
           <button

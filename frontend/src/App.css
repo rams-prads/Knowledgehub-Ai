@@ -644,6 +644,73 @@
   line-height: 1.5;
 }
 
+.scope-section {
+  padding-bottom: 18px;
+  margin-bottom: 18px;
+  border-bottom: 1px solid var(--kh-border);
+}
+
+.scope-section h3 {
+  font-size: 15px;
+}
+
+.scope-section > p {
+  margin-top: 2px;
+  font-size: 12.5px;
+  color: var(--kh-text-muted);
+}
+
+.scope-toggle {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.scope-toggle button {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  column-gap: 10px;
+  row-gap: 2px;
+  align-items: center;
+  text-align: left;
+  padding: 12px 14px;
+  border-radius: var(--kh-radius-md);
+  border: 1px solid var(--kh-border);
+  color: var(--kh-text-muted);
+  transition: border-color 0.15s, background-color 0.15s;
+}
+
+.scope-toggle button:hover {
+  background: var(--kh-surface-muted);
+}
+
+.scope-toggle button.is-selected {
+  border-color: var(--kh-accent);
+  background: var(--kh-accent-soft);
+  color: var(--kh-accent-strong);
+}
+
+.scope-toggle svg {
+  grid-row: span 2;
+}
+
+.scope-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--kh-text);
+}
+
+.scope-toggle button.is-selected .scope-name {
+  color: var(--kh-accent-strong);
+}
+
+.scope-hint {
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--kh-text-muted);
+}
+
 .documents-header {
   display: flex;
   align-items: flex-start;

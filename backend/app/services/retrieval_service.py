@@ -17,7 +17,12 @@ class RetrievalService:
         db: Session,
         top_k: int = 5,
         document_id: str | None = None,
+        document_ids: list[str] | None = None,
     ):
+
+        # An explicit empty scope can never match anything
+        if document_ids is not None and not document_ids:
+            return []
 
         # Generate embedding for the user's question
         query_embedding = self.embedding.generate_embedding(query)
@@ -33,6 +38,12 @@ class RetrievalService:
 
             query_builder = query_builder.filter(
                 Chunk.document_id == document_id
+            )
+
+        elif document_ids is not None:
+
+            query_builder = query_builder.filter(
+                Chunk.document_id.in_(document_ids)
             )
 
         # Perform vector search
