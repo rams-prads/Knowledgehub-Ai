@@ -10,9 +10,9 @@ router = APIRouter(prefix="/documents", tags=["Documents"])
 document_service = DocumentService()
 
 
-@router.post("/upload", response_model=DocumentResponse)
-def upload_document(
-    file: UploadFile = File(...),
+@router.post("/upload", response_model=list[DocumentResponse])
+def upload_documents(
+    files: list[UploadFile] = File(...),
     db: Session = Depends(get_db),
 ):
-    return document_service.upload_document(file, db)
+    return document_service.upload_documents(files, db)

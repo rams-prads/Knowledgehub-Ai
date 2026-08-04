@@ -10,7 +10,7 @@ import {
 } from "lucide-react";
 import { useRef, useState } from "react";
 
-import { uploadDocument } from "../../services/api";
+import { uploadDocuments } from "../../services/api";
 import type { DocumentRecord, RetrievalScope } from "../../types/api";
 
 interface UploadPanelProps {
@@ -37,13 +37,19 @@ export default function UploadPanel({
   const [success, setSuccess] = useState<string | null>(null);
 
   async function handleFiles(files: FileList | null) {
-    const file = files?.[0];
-    if (!file) {
+    const allFiles = Array.from(files ?? []);
+    if (allFiles.length === 0) {
       return;
     }
 
-    if (file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf")) {
-      setError("Upload a PDF document.");
+    const isPdf = (file: File) =>
+      file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
+
+    const pdfFiles = allFiles.filter(isPdf);
+    const rejected = allFiles.filter((file) => !isPdf(file));
+
+    if (pdfFiles.length === 0) {
+      setError("Upload PDF documents.");
       setSuccess(null);
       return;
     }
@@ -53,14 +59,27 @@ export default function UploadPanel({
     setSuccess(null);
 
     try {
-      const document = await uploadDocument(file);
-      onDocumentUploaded(document);
-      setSuccess(`${document.original_filename} is ready for chat.`);
+      const documents = await uploadDocuments(pdfFiles);
+      for (const document of documents) {
+        onDocumentUploaded(document);
+      }
+
+      setSuccess(
+        documents.length === 1
+          ? `${documents[0].original_filename} is ready for chat.`
+          : `${documents.length} documents are ready for chat.`,
+      );
+
+      if (rejected.length > 0) {
+        setError(
+          `Skipped (not PDF): ${rejected.map((file) => file.name).join(", ")}`,
+        );
+      }
     } catch (uploadError) {
       setError(
         uploadError instanceof Error
           ? uploadError.message
-          : "Could not upload the document.",
+          : "Could not upload the documents.",
       );
     } finally {
       setIsUploading(false);
@@ -104,14 +123,15 @@ export default function UploadPanel({
               {isUploading ? <Loader2 className="spin" size={34} /> : <Upload size={34} />}
             </div>
 
-            <h4>{isUploading ? "Uploading and indexing..." : "Drop a PDF here"}</h4>
+            <h4>{isUploading ? "Uploading and indexing..." : "Drop PDFs here"}</h4>
             <p>
-              Drag a file into this window or choose one from your computer. PDF
-              files work best with the current parser.
+              Drag one or more files into this window or choose them from your
+              computer. PDF files work best with the current parser.
             </p>
 
             <input
               ref={inputRef}
+              multiple
               type="file"
               accept="application/pdf,.pdf"
               onChange={(event) => void handleFiles(event.target.files)}
@@ -119,7 +139,7 @@ export default function UploadPanel({
 
             <button disabled={isUploading} type="button" onClick={() => inputRef.current?.click()}>
               <FileText size={17} />
-              Choose PDF
+              Choose PDFs
             </button>
           </div>
 

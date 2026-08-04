@@ -11,8 +11,14 @@ class ContextBuilderService:
 
         for chunk, distance in chunks:
 
+            document_name = (
+                chunk.document.original_filename
+                if chunk.document
+                else chunk.document_id
+            )
+
             section = (
-                f"Document ID: {chunk.document_id}\n"
+                f"Document: {document_name}\n"
                 f"Chunk Index: {chunk.chunk_index}\n"
                 f"Similarity: {round(1 - float(distance), 4)}\n"
                 f"{'-' * 50}\n"

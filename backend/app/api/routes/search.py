@@ -29,11 +29,16 @@ def search(
 
     return [
         {
+            "document_id": chunk.document_id,
+            "filename": (
+                chunk.document.original_filename
+                if chunk.document
+                else chunk.document_id
+            ),
             "chunk_index": chunk.chunk_index,
             "distance": float(distance),
             "similarity": round(1 - float(distance), 4),
             "text": chunk.text,
-
         }
         for chunk, distance in chunks
     ]

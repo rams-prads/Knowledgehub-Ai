@@ -9,6 +9,7 @@ export interface DocumentRecord {
 
 export interface SourceRecord {
   document_id: string;
+  filename: string;
   chunk_index: number;
   similarity: number;
 }

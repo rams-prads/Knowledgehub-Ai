@@ -19,6 +19,16 @@ class DocumentService:
         self.chunk_service = ChunkService()
         self.embedding = EmbeddingService()
 
+    def upload_documents(
+        self,
+        files: list[UploadFile],
+        db: Session,
+    ):
+        return [
+            self.upload_document(file, db)
+            for file in files
+        ]
+
     def upload_document(
         self,
         file: UploadFile,

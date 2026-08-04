@@ -1,4 +1,4 @@
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from app.core.config import settings
 from app.models.chunk import Chunk
@@ -28,7 +28,9 @@ class RetrievalService:
         query_embedding = self.embedding.generate_embedding(query)
 
         # Build the vector search query
-        query_builder = db.query(Chunk)
+        query_builder = db.query(Chunk).options(
+            joinedload(Chunk.document)
+        )
 
         query_builder = query_builder.filter(
             Chunk.embedding.isnot(None)
@@ -71,6 +73,9 @@ class RetrievalService:
 
             neighbours = (
                 db.query(Chunk)
+                .options(
+                    joinedload(Chunk.document)
+                )
                 .filter(
                     Chunk.document_id == chunk.document_id,
                     Chunk.chunk_index >= (

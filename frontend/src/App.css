@@ -369,12 +369,23 @@
 }
 
 .source-list span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   padding: 3px 9px;
   border-radius: 999px;
   background: var(--kh-surface-muted);
   border: 1px solid var(--kh-border);
   font-size: 11px;
   color: var(--kh-text-muted);
+  max-width: 260px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.source-list svg {
+  flex-shrink: 0;
 }
 
 .thinking-bubble {

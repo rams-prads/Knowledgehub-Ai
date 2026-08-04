@@ -6,11 +6,13 @@ const api = axios.create({
   baseURL: import.meta.env.VITE_API_BASE_URL || "/api",
 });
 
-export async function uploadDocument(file: File): Promise<DocumentRecord> {
+export async function uploadDocuments(files: File[]): Promise<DocumentRecord[]> {
   const formData = new FormData();
-  formData.append("file", file);
+  for (const file of files) {
+    formData.append("files", file);
+  }
 
-  const response = await api.post<DocumentRecord>("/documents/upload", formData, {
+  const response = await api.post<DocumentRecord[]>("/documents/upload", formData, {
     headers: {
       "Content-Type": "multipart/form-data",
     },

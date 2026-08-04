@@ -61,6 +61,11 @@ class ChatService:
             "sources": [
                 {
                     "document_id": chunk.document_id,
+                    "filename": (
+                        chunk.document.original_filename
+                        if chunk.document
+                        else chunk.document_id
+                    ),
                     "chunk_index": chunk.chunk_index,
                     "similarity": round(1 - float(distance), 4),
                 }

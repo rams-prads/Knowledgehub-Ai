@@ -1,10 +1,23 @@
-import { Bot, UserRound } from "lucide-react";
+import { Bot, FileText, UserRound } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 
-import type { ChatMessageRecord } from "../../types/api";
+import type { ChatMessageRecord, SourceRecord } from "../../types/api";
 
 interface ChatMessageProps {
   message: ChatMessageRecord;
+}
+
+function uniqueDocuments(sources: SourceRecord[]): SourceRecord[] {
+  const byDocument = new Map<string, SourceRecord>();
+
+  for (const source of sources) {
+    const best = byDocument.get(source.document_id);
+    if (!best || source.similarity > best.similarity) {
+      byDocument.set(source.document_id, source);
+    }
+  }
+
+  return [...byDocument.values()].sort((a, b) => b.similarity - a.similarity);
 }
 
 export default function ChatMessage({ message }: ChatMessageProps) {
@@ -30,11 +43,15 @@ export default function ChatMessage({ message }: ChatMessageProps) {
 
         {message.sources && message.sources.length > 0 ? (
           <div className="source-list">
-            {message.sources.slice(0, 8).map((source) => (
-              <span key={`${source.document_id}-${source.chunk_index}`}>
-                Chunk {source.chunk_index} - {Math.round(source.similarity * 100)}%
-              </span>
-            ))}
+            {uniqueDocuments(message.sources)
+              .slice(0, 8)
+              .map((source) => (
+                <span key={source.document_id}>
+                  <FileText size={11} />
+                  {source.filename ?? source.document_id} ·{" "}
+                  {Math.round(source.similarity * 100)}%
+                </span>
+              ))}
           </div>
         ) : null}
       </div>
