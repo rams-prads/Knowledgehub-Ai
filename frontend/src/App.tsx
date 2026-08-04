@@ -1,122 +1,175 @@
-import { useState } from 'react'
-import reactLogo from './assets/react.svg'
-import viteLogo from './assets/vite.svg'
-import heroImg from './assets/hero.png'
-import './App.css'
+import { Database, FileUp, MessageSquareText } from "lucide-react";
+import { useEffect, useState } from "react";
+import type { ReactNode } from "react";
 
-function App() {
-  const [count, setCount] = useState(0)
+import ChatWindow from "./components/chat/ChatWindow";
+import UploadPanel from "./components/upload/UploadPanel";
+import { getHealth } from "./services/api";
+import type { DocumentRecord } from "./types/api";
+import "./App.css";
+
+type AppTab = "upload" | "chat";
+type BackendStatus = "checking" | "healthy" | "offline";
+
+const documentsStorageKey = "knowledgehub.documents";
+
+export default function App() {
+  const [activeTab, setActiveTab] = useState<AppTab>("upload");
+  const [documents, setDocuments] = useState<DocumentRecord[]>(() => {
+    const storedDocuments = window.localStorage.getItem(documentsStorageKey);
+    if (!storedDocuments) {
+      return [];
+    }
+
+    try {
+      return JSON.parse(storedDocuments) as DocumentRecord[];
+    } catch {
+      return [];
+    }
+  });
+  const [activeDocumentId, setActiveDocumentId] = useState<string | null>(null);
+  const [backendStatus, setBackendStatus] = useState<BackendStatus>("checking");
+
+  useEffect(() => {
+    window.localStorage.setItem(documentsStorageKey, JSON.stringify(documents));
+  }, [documents]);
+
+  useEffect(() => {
+    let isMounted = true;
+
+    getHealth().then((status) => {
+      if (isMounted) {
+        setBackendStatus(status);
+      }
+    });
+
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
+  function handleDocumentUploaded(document: DocumentRecord) {
+    setDocuments((current) => [
+      document,
+      ...current.filter((item) => item.id !== document.id),
+    ]);
+    setActiveDocumentId(document.id);
+    setActiveTab("chat");
+  }
 
   return (
-    <>
-      <section id="center">
-        <div className="hero">
-          <img src={heroImg} className="base" width="170" height="179" alt="" />
-          <img src={reactLogo} className="framework" alt="React logo" />
-          <img src={viteLogo} className="vite" alt="Vite logo" />
+    <div className="kh-app">
+      <aside className="kh-sidebar">
+        <div className="kh-brand">
+          <div className="kh-brand-mark">
+            <Database size={20} />
+          </div>
+          <div>
+            <h1>KnowledgeHub AI</h1>
+            <p>Private document assistant</p>
+          </div>
         </div>
-        <div>
-          <h1>Get started</h1>
-          <p>
-            Edit <code>src/App.tsx</code> and save to test <code>HMR</code>
-          </p>
-        </div>
-        <button
-          type="button"
-          className="counter"
-          onClick={() => setCount((count) => count + 1)}
-        >
-          Count is {count}
-        </button>
-      </section>
 
-      <div className="ticks"></div>
+        <nav className="kh-nav" aria-label="Main navigation">
+          <NavButton
+            active={activeTab === "upload"}
+            icon={<FileUp size={18} />}
+            label="Upload document"
+            onClick={() => setActiveTab("upload")}
+          />
+          <NavButton
+            active={activeTab === "chat"}
+            icon={<MessageSquareText size={18} />}
+            label="Chat bot"
+            onClick={() => setActiveTab("chat")}
+          />
+        </nav>
 
-      <section id="next-steps">
-        <div id="docs">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#documentation-icon"></use>
-          </svg>
-          <h2>Documentation</h2>
-          <p>Your questions, answered</p>
-          <ul>
-            <li>
-              <a href="https://vite.dev/" target="_blank">
-                <img className="logo" src={viteLogo} alt="" />
-                Explore Vite
-              </a>
-            </li>
-            <li>
-              <a href="https://react.dev/" target="_blank">
-                <img className="button-icon" src={reactLogo} alt="" />
-                Learn more
-              </a>
-            </li>
-          </ul>
+        <div className="kh-sidebar-note">
+          <span className="kh-note-title">RAG pipeline</span>
+          <p>PDF parsing, embeddings, pgvector retrieval, and Gemini answers.</p>
         </div>
-        <div id="social">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#social-icon"></use>
-          </svg>
-          <h2>Connect with us</h2>
-          <p>Join the Vite community</p>
-          <ul>
-            <li>
-              <a href="https://github.com/vitejs/vite" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#github-icon"></use>
-                </svg>
-                GitHub
-              </a>
-            </li>
-            <li>
-              <a href="https://chat.vite.dev/" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#discord-icon"></use>
-                </svg>
-                Discord
-              </a>
-            </li>
-            <li>
-              <a href="https://x.com/vite_js" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#x-icon"></use>
-                </svg>
-                X.com
-              </a>
-            </li>
-            <li>
-              <a href="https://bsky.app/profile/vite.dev" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#bluesky-icon"></use>
-                </svg>
-                Bluesky
-              </a>
-            </li>
-          </ul>
-        </div>
-      </section>
 
-      <div className="ticks"></div>
-      <section id="spacer"></section>
-    </>
-  )
+        <div className="kh-status-card">
+          <span>Backend</span>
+          <strong className={`kh-status kh-status-${backendStatus}`}>
+            {backendStatus}
+          </strong>
+        </div>
+      </aside>
+
+      <main className="kh-main">
+        <header className="kh-topbar">
+          <div>
+            <h2>{activeTab === "upload" ? "Document upload" : "Knowledge chat"}</h2>
+            <p>
+              {activeTab === "upload"
+                ? "Add source material for your assistant."
+                : "Ask questions against your indexed documents."}
+            </p>
+          </div>
+
+          <div className="kh-mobile-tabs">
+            <CompactButton
+              active={activeTab === "upload"}
+              label="Upload"
+              onClick={() => setActiveTab("upload")}
+            />
+            <CompactButton
+              active={activeTab === "chat"}
+              label="Chat"
+              onClick={() => setActiveTab("chat")}
+            />
+          </div>
+        </header>
+
+        <section className="kh-workspace">
+          {activeTab === "upload" ? (
+            <UploadPanel
+              activeDocumentId={activeDocumentId}
+              documents={documents}
+              onDocumentUploaded={handleDocumentUploaded}
+              onSelectDocument={setActiveDocumentId}
+            />
+          ) : (
+            <ChatWindow activeDocumentId={activeDocumentId} documents={documents} />
+          )}
+        </section>
+      </main>
+    </div>
+  );
 }
 
-export default App
+interface NavButtonProps {
+  active: boolean;
+  icon: ReactNode;
+  label: string;
+  onClick: () => void;
+}
+
+function NavButton({ active, icon, label, onClick }: NavButtonProps) {
+  return (
+    <button className={`kh-nav-button ${active ? "is-active" : ""}`} type="button" onClick={onClick}>
+      {icon}
+      <span>{label}</span>
+    </button>
+  );
+}
+
+interface CompactButtonProps {
+  active: boolean;
+  label: string;
+  onClick: () => void;
+}
+
+function CompactButton({ active, label, onClick }: CompactButtonProps) {
+  return (
+    <button
+      className={`kh-compact-button ${active ? "is-active" : ""}`}
+      type="button"
+      onClick={onClick}
+    >
+      {label}
+    </button>
+  );
+}

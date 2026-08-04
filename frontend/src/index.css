@@ -1,111 +1,129 @@
 :root {
-  --text: #6b6375;
-  --text-h: #08060d;
-  --bg: #fff;
-  --border: #e5e4e7;
-  --code-bg: #f4f3ec;
-  --accent: #aa3bff;
-  --accent-bg: rgba(170, 59, 255, 0.1);
-  --accent-border: rgba(170, 59, 255, 0.5);
-  --social-bg: rgba(244, 243, 236, 0.5);
-  --shadow:
-    rgba(0, 0, 0, 0.1) 0 10px 15px -3px, rgba(0, 0, 0, 0.05) 0 4px 6px -2px;
+  color-scheme: light;
 
-  --sans: system-ui, 'Segoe UI', Roboto, sans-serif;
-  --heading: system-ui, 'Segoe UI', Roboto, sans-serif;
-  --mono: ui-monospace, Consolas, monospace;
+  --kh-bg: #f6f6fb;
+  --kh-surface: #ffffff;
+  --kh-surface-muted: #f1f1f7;
+  --kh-border: #e5e4ef;
+  --kh-text: #1c1b26;
+  --kh-text-muted: #6b6a7c;
+  --kh-text-faint: #9a99ab;
 
-  font: 18px/145% var(--sans);
-  letter-spacing: 0.18px;
-  color-scheme: light dark;
-  color: var(--text);
-  background: var(--bg);
+  --kh-accent: #6d28d9;
+  --kh-accent-strong: #5b21b6;
+  --kh-accent-contrast: #ffffff;
+  --kh-accent-soft: rgba(109, 40, 217, 0.1);
+  --kh-accent-soft-strong: rgba(109, 40, 217, 0.18);
+
+  --kh-success: #157f3d;
+  --kh-success-soft: rgba(21, 127, 61, 0.12);
+  --kh-danger: #c0271c;
+  --kh-danger-soft: rgba(192, 39, 28, 0.1);
+
+  --kh-radius-sm: 8px;
+  --kh-radius-md: 12px;
+  --kh-radius-lg: 18px;
+  --kh-shadow-sm: 0 1px 2px rgba(20, 18, 32, 0.06);
+  --kh-shadow-md: 0 12px 28px rgba(20, 18, 32, 0.1);
+
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-
-  @media (max-width: 1024px) {
-    font-size: 16px;
-  }
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --text: #9ca3af;
-    --text-h: #f3f4f6;
-    --bg: #16171d;
-    --border: #2e303a;
-    --code-bg: #1f2028;
-    --accent: #c084fc;
-    --accent-bg: rgba(192, 132, 252, 0.15);
-    --accent-border: rgba(192, 132, 252, 0.5);
-    --social-bg: rgba(47, 48, 58, 0.5);
-    --shadow:
-      rgba(0, 0, 0, 0.4) 0 10px 15px -3px, rgba(0, 0, 0, 0.25) 0 4px 6px -2px;
-  }
+    color-scheme: dark;
 
-  #social .button-icon {
-    filter: invert(1) brightness(2);
+    --kh-bg: #131319;
+    --kh-surface: #1b1b24;
+    --kh-surface-muted: #23232e;
+    --kh-border: #313140;
+    --kh-text: #eeeef2;
+    --kh-text-muted: #a3a2b3;
+    --kh-text-faint: #6f6e80;
+
+    --kh-accent: #a78bfa;
+    --kh-accent-strong: #c4b5fd;
+    --kh-accent-contrast: #1c1330;
+    --kh-accent-soft: rgba(167, 139, 250, 0.16);
+    --kh-accent-soft-strong: rgba(167, 139, 250, 0.26);
+
+    --kh-success: #4ade80;
+    --kh-success-soft: rgba(74, 222, 128, 0.14);
+    --kh-danger: #f87171;
+    --kh-danger-soft: rgba(248, 113, 113, 0.14);
+
+    --kh-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
+    --kh-shadow-md: 0 12px 28px rgba(0, 0, 0, 0.45);
   }
 }
 
-#root {
-  width: 1126px;
-  max-width: 100%;
-  margin: 0 auto;
-  text-align: center;
-  border-inline: 1px solid var(--border);
-  min-height: 100svh;
-  display: flex;
-  flex-direction: column;
+* {
   box-sizing: border-box;
 }
 
-body {
+html,
+body,
+#root {
+  height: 100%;
   margin: 0;
 }
 
-h1,
-h2 {
-  font-family: var(--heading);
-  font-weight: 500;
-  color: var(--text-h);
+body {
+  font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+  background: var(--kh-bg);
+  color: var(--kh-text);
 }
 
-h1 {
-  font-size: 56px;
-  letter-spacing: -1.68px;
-  margin: 32px 0;
-  @media (max-width: 1024px) {
-    font-size: 36px;
-    margin: 20px 0;
-  }
+h1,
+h2,
+h3,
+h4 {
+  margin: 0;
+  font-weight: 600;
+  letter-spacing: -0.01em;
 }
-h2 {
-  font-size: 24px;
-  line-height: 118%;
-  letter-spacing: -0.24px;
-  margin: 0 0 8px;
-  @media (max-width: 1024px) {
-    font-size: 20px;
-  }
-}
+
 p {
   margin: 0;
 }
 
-code,
-.counter {
-  font-family: var(--mono);
-  display: inline-flex;
-  border-radius: 4px;
-  color: var(--text-h);
+button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  background: none;
+  border: none;
 }
 
-code {
-  font-size: 15px;
-  line-height: 135%;
-  padding: 4px 8px;
-  background: var(--code-bg);
+button:disabled {
+  cursor: not-allowed;
+}
+
+textarea,
+input {
+  font: inherit;
+  color: inherit;
+}
+
+ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+::selection {
+  background: var(--kh-accent-soft-strong);
+}
+
+@keyframes kh-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.spin {
+  animation: kh-spin 0.8s linear infinite;
 }

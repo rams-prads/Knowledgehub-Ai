@@ -7,6 +7,8 @@ class Settings(BaseSettings):
     API_VERSION: str
     DATABASE_URL: str
     GEMINI_API_KEY: str
+    MIN_SIMILARITY: float = 0.70
+    NEIGHBOR_CHUNKS: int = 1
 
     model_config = SettingsConfigDict(
         env_file=".env"

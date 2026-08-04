@@ -1,0 +1,108 @@
+import { FileText, MessageSquareText } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+
+import { sendChatMessage } from "../../services/api";
+import type { ChatMessageRecord, DocumentRecord } from "../../types/api";
+import ChatInput from "./ChatInput";
+import ChatMessage from "./ChatMessage";
+
+interface ChatWindowProps {
+  activeDocumentId: string | null;
+  documents: DocumentRecord[];
+}
+
+const welcomeMessage: ChatMessageRecord = {
+  id: "welcome",
+  role: "assistant",
+  content:
+    "Hi. I am ready to answer questions from your indexed documents. Upload a PDF if you want to add new material, or ask directly if your PostgreSQL database already has documents.",
+};
+
+export default function ChatWindow({ activeDocumentId, documents }: ChatWindowProps) {
+  const [messages, setMessages] = useState<ChatMessageRecord[]>([welcomeMessage]);
+  const [isSending, setIsSending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+
+  const activeDocument = documents.find((document) => document.id === activeDocumentId);
+
+  useEffect(() => {
+    scrollRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages, isSending]);
+
+  async function handleSubmit(message: string) {
+    const userMessage: ChatMessageRecord = {
+      id: crypto.randomUUID(),
+      role: "user",
+      content: message,
+    };
+
+    setMessages((current) => [...current, userMessage]);
+    setIsSending(true);
+    setError(null);
+
+    try {
+      const response = await sendChatMessage(message, activeDocumentId || undefined);
+      const assistantMessage: ChatMessageRecord = {
+        id: crypto.randomUUID(),
+        role: "assistant",
+        content: response.answer,
+        sources: response.sources,
+      };
+
+      setMessages((current) => [...current, assistantMessage]);
+    } catch (chatError) {
+      setError(
+        chatError instanceof Error
+          ? chatError.message
+          : "Could not get an answer from the backend.",
+      );
+    } finally {
+      setIsSending(false);
+    }
+  }
+
+  return (
+    <div className="chat-panel">
+      <header className="chat-header">
+        <div className="chat-title">
+          <div className="panel-icon">
+            <MessageSquareText size={20} />
+          </div>
+          <div>
+            <h3>Knowledge chat</h3>
+            <p>{activeDocument ? activeDocument.original_filename : "Searching all indexed documents"}</p>
+          </div>
+        </div>
+
+        <div className="document-count">
+          <FileText size={15} />
+          <span>{documents.length} in session</span>
+        </div>
+      </header>
+
+      <div className="chat-thread">
+        {messages.map((message) => (
+          <ChatMessage key={message.id} message={message} />
+        ))}
+
+        {isSending ? (
+          <div className="message-row assistant">
+            <div className="avatar assistant-avatar" />
+            <div className="thinking-bubble">
+              <span />
+              <span />
+              <span />
+              <p>Searching your documents...</p>
+            </div>
+          </div>
+        ) : null}
+
+        {error ? <div className="chat-error">{error}</div> : null}
+        <div ref={scrollRef} />
+      </div>
+
+      <ChatInput isSending={isSending} onSubmit={handleSubmit} />
+    </div>
+  );
+}

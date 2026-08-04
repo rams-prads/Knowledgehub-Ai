@@ -3,6 +3,7 @@ from sqlalchemy.orm import Session
 from app.services.retrieval_service import RetrievalService
 from app.services.context_builder_service import ContextBuilderService
 from app.services.llm_service import LLMService
+from app.prompts.prompt_builder import PromptBuilder
 
 
 class ChatService:
@@ -12,6 +13,7 @@ class ChatService:
         self.retrieval = RetrievalService()
         self.context_builder = ContextBuilderService()
         self.llm = LLMService()
+        self.prompt_builder = PromptBuilder()
 
     def chat(
         self,
@@ -28,11 +30,23 @@ class ChatService:
             top_k=top_k,
             document_id=document_id,
         )
+        if not chunks:
+            return {
+                "answer": (
+                    "I couldn't find any relevant information "
+                    "in the uploaded documents."
+                ),
+                "sources": [],
+            }
 
         # Step 2: Build prompt
-        prompt = self.context_builder.build_context(
+        context = self.context_builder.build_context(
             chunks=chunks,
+        )
+
+        prompt = self.prompt_builder.build(
             question=question,
+            context=context,
         )
 
         # Step 3: Generate answer
