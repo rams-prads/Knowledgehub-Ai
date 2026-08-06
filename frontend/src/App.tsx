@@ -17,7 +17,7 @@ const scopeStorageKey = "knowledgehub.retrievalScope";
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<AppTab>("landing");
-  const { documents, addDocument } = useDocuments();
+  const { documents, sessionDocuments, addDocument } = useDocuments();
   const [activeDocumentId, setActiveDocumentId] = useState<string | null>(null);
   const [backendStatus, setBackendStatus] = useState<BackendStatus>("checking");
   const [retrievalScope, setRetrievalScope] = useState<RetrievalScope>(() =>
@@ -149,6 +149,7 @@ export default function App() {
             <UploadPanel
               activeDocumentId={activeDocumentId}
               documents={documents}
+              sessionDocuments={sessionDocuments}
               retrievalScope={retrievalScope}
               onDocumentUploaded={handleDocumentUploaded}
               onSelectDocument={setActiveDocumentId}
@@ -158,6 +159,7 @@ export default function App() {
             <ChatWindow
               activeDocumentId={activeDocumentId}
               documents={documents}
+              sessionDocuments={sessionDocuments}
               retrievalScope={retrievalScope}
             />
           )}

@@ -15,6 +15,7 @@ import type { DocumentRecord, RetrievalScope } from "../../types/api";
 
 interface UploadPanelProps {
   documents: DocumentRecord[];
+  sessionDocuments: DocumentRecord[];
   activeDocumentId: string | null;
   retrievalScope: RetrievalScope;
   onDocumentUploaded: (document: DocumentRecord) => void;
@@ -24,6 +25,7 @@ interface UploadPanelProps {
 
 export default function UploadPanel({
   documents,
+  sessionDocuments,
   activeDocumentId,
   retrievalScope,
   onDocumentUploaded,
@@ -170,8 +172,8 @@ export default function UploadPanel({
               <FolderOpen size={18} />
               <span className="scope-name">Uploaded files only</span>
               <span className="scope-hint">
-                Just the {documents.length} document{documents.length === 1 ? "" : "s"} uploaded
-                from this browser
+                Just the {sessionDocuments.length} document
+                {sessionDocuments.length === 1 ? "" : "s"} uploaded from this browser
               </span>
             </button>
 
@@ -194,7 +196,7 @@ export default function UploadPanel({
         <div className="documents-header">
           <div>
             <h3>Documents</h3>
-            <p>Optionally narrow chat to one file.</p>
+            <p>Everything indexed in PostgreSQL. Optionally narrow chat to one file.</p>
           </div>
 
           <button
@@ -210,7 +212,7 @@ export default function UploadPanel({
           {documents.length === 0 ? (
             <div className="empty-documents">
               <FileText size={28} />
-              <p>No uploaded documents shown in this browser yet.</p>
+              <p>No documents indexed in the database yet.</p>
             </div>
           ) : (
             documents.map((document) => {

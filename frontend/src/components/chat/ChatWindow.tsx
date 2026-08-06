@@ -10,6 +10,7 @@ import ChatMessage from "./ChatMessage";
 interface ChatWindowProps {
   activeDocumentId: string | null;
   documents: DocumentRecord[];
+  sessionDocuments: DocumentRecord[];
   retrievalScope: RetrievalScope;
 }
 
@@ -23,6 +24,7 @@ const welcomeMessage: ChatMessageRecord = {
 export default function ChatWindow({
   activeDocumentId,
   documents,
+  sessionDocuments,
   retrievalScope,
 }: ChatWindowProps) {
   const [messages, setMessages] = useState<ChatMessageRecord[]>([welcomeMessage]);
@@ -54,7 +56,7 @@ export default function ChatWindow({
     const scope: ChatScopeOptions = activeDocumentId
       ? { documentId: activeDocumentId }
       : retrievalScope === "session"
-        ? { documentIds: documents.map((document) => document.id).filter(Boolean) }
+        ? { documentIds: sessionDocuments.map((document) => document.id).filter(Boolean) }
         : {};
 
     const ensureAssistantMessage = () => {
@@ -135,7 +137,7 @@ export default function ChatWindow({
               {activeDocument
                 ? activeDocument.original_filename
                 : retrievalScope === "session"
-                  ? `Searching ${documents.length} uploaded document${documents.length === 1 ? "" : "s"}`
+                  ? `Searching ${sessionDocuments.length} uploaded document${sessionDocuments.length === 1 ? "" : "s"}`
                   : "Searching the whole database"}
             </p>
           </div>
@@ -143,7 +145,7 @@ export default function ChatWindow({
 
         <div className="document-count">
           <FileText size={15} />
-          <span>{documents.length} in session</span>
+          <span>{documents.length} indexed</span>
         </div>
       </header>
 

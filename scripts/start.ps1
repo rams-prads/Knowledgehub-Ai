@@ -1,4 +1,4 @@
-<#
+﻿<#
     Start KnowledgeHub AI. One process, one port.
 
         powershell -ExecutionPolicy Bypass -File scripts\start.ps1

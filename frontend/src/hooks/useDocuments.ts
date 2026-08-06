@@ -1,65 +1,100 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { getDocuments } from "../services/api";
 import type { DocumentRecord } from "../types/api";
 
-const documentsStorageKey = "knowledgehub.documents";
+const documentsCacheKey = "knowledgehub.documents";
+const sessionIdsStorageKey = "knowledgehub.sessionDocumentIds";
 const pollIntervalMs = 2500;
 
-function loadStoredDocuments(): DocumentRecord[] {
-  const storedDocuments = window.localStorage.getItem(documentsStorageKey);
-  if (!storedDocuments) {
-    return [];
+function readJson(key: string): unknown {
+  const stored = window.localStorage.getItem(key);
+  if (!stored) {
+    return null;
   }
 
   try {
-    const parsed: unknown = JSON.parse(storedDocuments);
-    if (!Array.isArray(parsed)) {
-      return [];
-    }
-
-    return (parsed as DocumentRecord[]).filter(
-      (document) =>
-        typeof document?.id === "string" &&
-        document.id.length > 0 &&
-        typeof document?.original_filename === "string",
-    );
+    return JSON.parse(stored) as unknown;
   } catch {
-    return [];
+    return null;
   }
 }
 
+function isDocumentRecord(value: unknown): value is DocumentRecord {
+  const document = value as DocumentRecord | null;
+  return (
+    typeof document?.id === "string" &&
+    document.id.length > 0 &&
+    typeof document?.original_filename === "string"
+  );
+}
+
+function loadCachedDocuments(): DocumentRecord[] {
+  const parsed = readJson(documentsCacheKey);
+  return Array.isArray(parsed) ? parsed.filter(isDocumentRecord) : [];
+}
+
+function loadSessionIds(): string[] {
+  const parsed = readJson(sessionIdsStorageKey);
+  if (Array.isArray(parsed)) {
+    return parsed.filter((id): id is string => typeof id === "string");
+  }
+
+  // Before this key existed, documentsCacheKey held exactly the uploads made
+  // from this browser, so it is the right seed for the session scope.
+  return loadCachedDocuments().map((document) => document.id);
+}
+
 /**
- * The list of documents uploaded from this browser ("session" scope).
+ * Every document indexed in PostgreSQL, plus which of them were uploaded from
+ * this browser.
  *
- * Membership is defined locally (localStorage), but field values —
- * in particular the ingestion status — are refreshed from the server,
- * which polls while any document is still processing.
+ * The server is the source of truth for the list: what it returns is what the
+ * assistant can actually retrieve, so showing anything else invites the
+ * "my document is missing but answers still cite it" confusion. localStorage
+ * holds only two things — a cache for the first paint, and the set of ids
+ * uploaded here, which is what the "Uploaded files only" scope means.
  */
 export function useDocuments() {
-  const [documents, setDocuments] = useState<DocumentRecord[]>(loadStoredDocuments);
+  const [documents, setDocuments] = useState<DocumentRecord[]>(loadCachedDocuments);
+  const [sessionDocumentIds, setSessionDocumentIds] = useState<string[]>(loadSessionIds);
 
   useEffect(() => {
-    window.localStorage.setItem(documentsStorageKey, JSON.stringify(documents));
+    window.localStorage.setItem(documentsCacheKey, JSON.stringify(documents));
   }, [documents]);
+
+  useEffect(() => {
+    window.localStorage.setItem(sessionIdsStorageKey, JSON.stringify(sessionDocumentIds));
+  }, [sessionDocumentIds]);
 
   const refresh = useCallback(async () => {
     try {
-      const serverDocuments = await getDocuments();
-      const byId = new Map(serverDocuments.map((document) => [document.id, document]));
-
-      setDocuments((current) =>
-        current
-          .filter((document) => byId.has(document.id))
-          .map((document) => byId.get(document.id) as DocumentRecord),
-      );
+      setDocuments(await getDocuments());
     } catch {
-      // Backend unreachable — keep the local fallback copy.
+      // Backend unreachable — keep the cached copy.
     }
   }, []);
 
   useEffect(() => {
     void refresh();
+  }, [refresh]);
+
+  // A tab left open goes stale the moment anything is uploaded from another
+  // tab, browser, or machine. Re-read whenever this one comes back to the fore.
+  useEffect(() => {
+    function handleVisibilityChange() {
+      if (window.document.visibilityState === "visible") {
+        void refresh();
+      }
+    }
+
+    window.document.addEventListener("visibilitychange", handleVisibilityChange);
+    window.addEventListener("focus", handleVisibilityChange);
+
+    return () => {
+      window.document.removeEventListener("visibilitychange", handleVisibilityChange);
+      window.removeEventListener("focus", handleVisibilityChange);
+    };
   }, [refresh]);
 
   const hasProcessing = documents.some(
@@ -83,7 +118,17 @@ export function useDocuments() {
       document,
       ...current.filter((item) => item.id !== document.id),
     ]);
+    setSessionDocumentIds((current) =>
+      current.includes(document.id) ? current : [document.id, ...current],
+    );
   }, []);
 
-  return { documents, refresh, addDocument };
+  // Intersected with the server list so a document deleted from the database
+  // can never linger in the session scope.
+  const sessionDocuments = useMemo(
+    () => documents.filter((document) => sessionDocumentIds.includes(document.id)),
+    [documents, sessionDocumentIds],
+  );
+
+  return { documents, sessionDocuments, refresh, addDocument };
 }

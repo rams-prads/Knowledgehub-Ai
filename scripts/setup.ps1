@@ -1,4 +1,4 @@
-<#
+﻿<#
     One-time setup for KnowledgeHub AI on a fresh Windows machine.
 
     Run from the repo root:
@@ -33,14 +33,31 @@ function Fail($message) {
 
 Step "Checking Python"
 
-$python = (Get-Command python -ErrorAction SilentlyContinue).Source
-if (-not $python) { Fail "python is not on PATH. Install Python 3.12 and tick 'Add python.exe to PATH'." }
-
-$version = & python -c "import sys; print('%d.%d' % sys.version_info[:2])"
-Write-Host "    found Python $version at $python"
-
 # Not a style preference: torch publishes no wheels for 3.13/3.14, and the
 # stray cpython-314 .pyc files in this repo are what that failure looks like.
+# The bare `python` on PATH is often Anaconda's, so ask the py launcher for
+# 3.12 by version before falling back to it.
+$python = $null
+
+if (Get-Command py -ErrorAction SilentlyContinue) {
+    $candidate = & py -3.12 -c "import sys; print(sys.executable)" 2>$null
+    if ($LASTEXITCODE -eq 0 -and $candidate) { $python = $candidate.Trim() }
+}
+
+if (-not $python) {
+    $onPath = (Get-Command python -ErrorAction SilentlyContinue).Source
+    if (-not $onPath) { Fail "no Python found. Install Python 3.12 and tick 'Add python.exe to PATH'." }
+
+    $onPathVersion = & $onPath -c "import sys; print('%d.%d' % sys.version_info[:2])"
+    if ($onPathVersion -ne "3.12") {
+        Fail "Python 3.12 is required, found $onPathVersion at $onPath. torch has no wheels for $onPathVersion. Install 3.12: winget install Python.Python.3.12"
+    }
+    $python = $onPath
+}
+
+$version = & $python -c "import sys; print('%d.%d' % sys.version_info[:2])"
+Write-Host "    found Python $version at $python"
+
 if ($version -ne "3.12") {
     Fail "Python 3.12 is required, found $version. torch has no wheels for $version."
 }
@@ -52,7 +69,7 @@ Step "Creating the virtual environment"
 if (Test-Path $venvPython) {
     Write-Host "    backend\.venv already exists, reusing it"
 } else {
-    & python -m venv $venv
+    & $python -m venv $venv
     if (-not (Test-Path $venvPython)) { Fail "venv creation did not produce $venvPython" }
     Write-Host "    created backend\.venv"
 }
