@@ -22,3 +22,16 @@ class GeminiProvider:
         )
 
         return response.text
+
+    def generate_stream(
+        self,
+        prompt: str,
+    ):
+
+        for chunk in self.client.models.generate_content_stream(
+            model="gemini-3.6-flash",
+            contents=prompt,
+        ):
+
+            if chunk.text:
+                yield chunk.text

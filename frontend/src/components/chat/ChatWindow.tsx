@@ -1,7 +1,8 @@
 import { FileText, MessageSquareText } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
-import { sendChatMessage } from "../../services/api";
+import { sendChatMessage, streamChatMessage } from "../../services/api";
+import type { ChatScopeOptions } from "../../services/api";
 import type { ChatMessageRecord, DocumentRecord, RetrievalScope } from "../../types/api";
 import ChatInput from "./ChatInput";
 import ChatMessage from "./ChatMessage";
@@ -26,6 +27,7 @@ export default function ChatWindow({
 }: ChatWindowProps) {
   const [messages, setMessages] = useState<ChatMessageRecord[]>([welcomeMessage]);
   const [isSending, setIsSending] = useState(false);
+  const [isAnswerStreaming, setIsAnswerStreaming] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
@@ -42,35 +44,81 @@ export default function ChatWindow({
       content: message,
     };
 
+    const assistantId = crypto.randomUUID();
+
     setMessages((current) => [...current, userMessage]);
     setIsSending(true);
+    setIsAnswerStreaming(false);
     setError(null);
 
-    try {
-      const response = await sendChatMessage(
-        message,
-        activeDocumentId
-          ? { documentId: activeDocumentId }
-          : retrievalScope === "session"
-            ? { documentIds: documents.map((document) => document.id) }
-            : {},
-      );
-      const assistantMessage: ChatMessageRecord = {
-        id: crypto.randomUUID(),
-        role: "assistant",
-        content: response.answer,
-        sources: response.sources,
-      };
+    const scope: ChatScopeOptions = activeDocumentId
+      ? { documentId: activeDocumentId }
+      : retrievalScope === "session"
+        ? { documentIds: documents.map((document) => document.id).filter(Boolean) }
+        : {};
 
-      setMessages((current) => [...current, assistantMessage]);
-    } catch (chatError) {
-      setError(
-        chatError instanceof Error
-          ? chatError.message
-          : "Could not get an answer from the backend.",
+    const ensureAssistantMessage = () => {
+      setIsAnswerStreaming(true);
+      setMessages((current) =>
+        current.some((item) => item.id === assistantId)
+          ? current
+          : [...current, { id: assistantId, role: "assistant" as const, content: "" }],
       );
+    };
+
+    let streamedAny = false;
+
+    try {
+      await streamChatMessage(message, scope, {
+        onSources: (sources) => {
+          ensureAssistantMessage();
+          setMessages((current) =>
+            current.map((item) =>
+              item.id === assistantId ? { ...item, sources } : item,
+            ),
+          );
+        },
+        onDelta: (text) => {
+          streamedAny = true;
+          ensureAssistantMessage();
+          setMessages((current) =>
+            current.map((item) =>
+              item.id === assistantId
+                ? { ...item, content: item.content + text }
+                : item,
+            ),
+          );
+        },
+      });
+    } catch (streamError) {
+      if (streamedAny) {
+        setError("The answer stream was interrupted.");
+      } else {
+        // Nothing rendered yet — fall back to the non-streaming endpoint.
+        setMessages((current) => current.filter((item) => item.id !== assistantId));
+
+        try {
+          const response = await sendChatMessage(message, scope);
+          setMessages((current) => [
+            ...current,
+            {
+              id: assistantId,
+              role: "assistant",
+              content: response.answer,
+              sources: response.sources,
+            },
+          ]);
+        } catch {
+          setError(
+            streamError instanceof Error
+              ? streamError.message
+              : "Could not get an answer from the backend.",
+          );
+        }
+      }
     } finally {
       setIsSending(false);
+      setIsAnswerStreaming(false);
     }
   }
 
@@ -104,7 +152,7 @@ export default function ChatWindow({
           <ChatMessage key={message.id} message={message} />
         ))}
 
-        {isSending ? (
+        {isSending && !isAnswerStreaming ? (
           <div className="message-row assistant">
             <div className="avatar assistant-avatar" />
             <div className="thinking-bubble">

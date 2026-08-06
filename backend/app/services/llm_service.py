@@ -13,3 +13,10 @@ class LLMService:
     ) -> str:
 
         return self.provider.generate(prompt)
+
+    def generate_answer_stream(
+        self,
+        prompt: str,
+    ):
+
+        return self.provider.generate_stream(prompt)

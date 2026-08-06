@@ -1,4 +1,4 @@
-from sqlalchemy import Column, String, DateTime
+from sqlalchemy import Column, String, DateTime, Text
 from datetime import datetime
 from sqlalchemy.orm import relationship
 from app.database.database import Base
@@ -16,6 +16,8 @@ class Document(Base):
     file_path = Column(String, nullable=False)
 
     status = Column(String, nullable=False)
+
+    error_message = Column(Text, nullable=True)
 
     uploaded_at = Column(
         DateTime,

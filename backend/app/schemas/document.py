@@ -9,4 +9,5 @@ class DocumentResponse(BaseModel):
     id: str
     original_filename: str
     status: str
+    error_message: str | None = None
     uploaded_at: datetime | None = None

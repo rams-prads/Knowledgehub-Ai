@@ -1,30 +1,32 @@
 :root {
   color-scheme: light;
 
-  --kh-bg: #fafafa;
+  --kh-bg: #f4f8fd;
   --kh-surface: #ffffff;
-  --kh-surface-muted: #f2f2f2;
-  --kh-border: #e4e4e4;
-  --kh-text: #111111;
-  --kh-text-muted: #5f5f5f;
-  --kh-text-faint: #9b9b9b;
+  --kh-surface-muted: #eaf2fb;
+  --kh-border: #d6e3f2;
+  --kh-text: #0f1e33;
+  --kh-text-muted: #4a6180;
+  --kh-text-faint: #8ba0bb;
 
-  --kh-accent: #111111;
-  --kh-accent-strong: #000000;
+  /* Anchored to the blue in the university emblem so the mark sits in the
+     UI rather than on top of it. */
+  --kh-accent: #0b63ce;
+  --kh-accent-strong: #0a4fa3;
   --kh-accent-contrast: #ffffff;
-  --kh-accent-soft: rgba(0, 0, 0, 0.06);
-  --kh-accent-soft-strong: rgba(0, 0, 0, 0.12);
+  --kh-accent-soft: rgba(11, 99, 206, 0.08);
+  --kh-accent-soft-strong: rgba(11, 99, 206, 0.16);
 
-  --kh-success: #111111;
-  --kh-success-soft: rgba(0, 0, 0, 0.06);
-  --kh-danger: #111111;
-  --kh-danger-soft: rgba(0, 0, 0, 0.09);
+  --kh-success: #0f7a43;
+  --kh-success-soft: rgba(15, 122, 67, 0.12);
+  --kh-danger: #c02626;
+  --kh-danger-soft: rgba(192, 38, 38, 0.1);
 
   --kh-radius-sm: 8px;
   --kh-radius-md: 12px;
   --kh-radius-lg: 18px;
-  --kh-shadow-sm: 0 1px 2px rgba(20, 18, 32, 0.06);
-  --kh-shadow-md: 0 12px 28px rgba(20, 18, 32, 0.1);
+  --kh-shadow-sm: 0 1px 2px rgba(15, 40, 90, 0.08);
+  --kh-shadow-md: 0 12px 28px rgba(15, 40, 90, 0.14);
 
   font-synthesis: none;
   text-rendering: optimizeLegibility;
@@ -36,27 +38,27 @@
   :root {
     color-scheme: dark;
 
-    --kh-bg: #0d0d0d;
-    --kh-surface: #161616;
-    --kh-surface-muted: #212121;
-    --kh-border: #303030;
-    --kh-text: #f2f2f2;
-    --kh-text-muted: #a3a3a3;
-    --kh-text-faint: #6e6e6e;
+    --kh-bg: #0a1220;
+    --kh-surface: #101b2d;
+    --kh-surface-muted: #17253c;
+    --kh-border: #24374f;
+    --kh-text: #e8eff8;
+    --kh-text-muted: #9db0c8;
+    --kh-text-faint: #6b8099;
 
-    --kh-accent: #f5f5f5;
-    --kh-accent-strong: #ffffff;
-    --kh-accent-contrast: #111111;
-    --kh-accent-soft: rgba(255, 255, 255, 0.08);
-    --kh-accent-soft-strong: rgba(255, 255, 255, 0.16);
+    --kh-accent: #5fa8f5;
+    --kh-accent-strong: #93c5fd;
+    --kh-accent-contrast: #0a1220;
+    --kh-accent-soft: rgba(95, 168, 245, 0.14);
+    --kh-accent-soft-strong: rgba(95, 168, 245, 0.24);
 
-    --kh-success: #f2f2f2;
-    --kh-success-soft: rgba(255, 255, 255, 0.08);
-    --kh-danger: #f2f2f2;
-    --kh-danger-soft: rgba(255, 255, 255, 0.12);
+    --kh-success: #4ade80;
+    --kh-success-soft: rgba(74, 222, 128, 0.14);
+    --kh-danger: #f87171;
+    --kh-danger-soft: rgba(248, 113, 113, 0.14);
 
-    --kh-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
-    --kh-shadow-md: 0 12px 28px rgba(0, 0, 0, 0.45);
+    --kh-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+    --kh-shadow-md: 0 12px 28px rgba(0, 0, 0, 0.5);
   }
 }
 
@@ -118,6 +120,14 @@ ul {
   background: var(--kh-accent-soft-strong);
 }
 
+/* The `button` reset above drops the default chrome; put a consistent,
+   theme-aware ring back so the app stays usable from the keyboard. */
+:focus-visible {
+  outline: 2px solid var(--kh-accent);
+  outline-offset: 2px;
+  border-radius: var(--kh-radius-sm);
+}
+
 @keyframes kh-spin {
   to {
     transform: rotate(360deg);
@@ -126,4 +136,53 @@ ul {
 
 .spin {
   animation: kh-spin 0.8s linear infinite;
+}
+
+@keyframes kh-rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes kh-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes kh-emblem-in {
+  from {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+/* Every animation added for the redesign is decorative — collapse it all
+   when the OS asks for reduced motion. The spinners keep a slow turn so
+   "still working" remains legible. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .spin {
+    animation: kh-spin 1.6s linear infinite !important;
+  }
 }

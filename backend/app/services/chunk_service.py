@@ -22,6 +22,9 @@ class ChunkService:
                     document_id=document_id,
                     chunk_index=chunk["chunk_index"],
                     text=chunk["text"],
+                    section_title=chunk.get("section_title"),
+                    page_start=chunk.get("page_start"),
+                    page_end=chunk.get("page_end"),
                 )
             )
 

@@ -66,8 +66,8 @@ export default function UploadPanel({
 
       setSuccess(
         documents.length === 1
-          ? `${documents[0].original_filename} is ready for chat.`
-          : `${documents.length} documents are ready for chat.`,
+          ? `${documents[0].original_filename} uploaded — indexing in the background.`
+          : `${documents.length} documents uploaded — indexing in the background.`,
       );
 
       if (rejected.length > 0) {
@@ -213,23 +213,43 @@ export default function UploadPanel({
               <p>No uploaded documents shown in this browser yet.</p>
             </div>
           ) : (
-            documents.map((document) => (
-              <button
-                key={document.id}
-                className={`document-card ${activeDocumentId === document.id ? "is-selected" : ""}`}
-                type="button"
-                onClick={() => onSelectDocument(document.id)}
-              >
-                <div className="document-icon">
-                  <FileCheck2 size={20} />
-                </div>
-                <div>
-                  <strong>{document.original_filename}</strong>
-                  <span>{document.status}</span>
-                </div>
-                {activeDocumentId === document.id ? <CheckCircle2 size={18} /> : null}
-              </button>
-            ))
+            documents.map((document) => {
+              const isReady = document.status === "ready" || document.status === "uploaded";
+              const isProcessing = document.status === "processing";
+              const isFailed = document.status === "failed";
+
+              return (
+                <button
+                  key={document.id}
+                  className={`document-card ${activeDocumentId === document.id ? "is-selected" : ""}`}
+                  disabled={!isReady}
+                  title={
+                    isFailed
+                      ? document.error_message ?? "Processing failed"
+                      : isProcessing
+                        ? "Indexing in progress"
+                        : undefined
+                  }
+                  type="button"
+                  onClick={() => onSelectDocument(document.id)}
+                >
+                  <div className="document-icon">
+                    {isProcessing ? (
+                      <Loader2 className="spin" size={20} />
+                    ) : isFailed ? (
+                      <AlertCircle size={20} />
+                    ) : (
+                      <FileCheck2 size={20} />
+                    )}
+                  </div>
+                  <div>
+                    <strong>{document.original_filename}</strong>
+                    <span>{isProcessing ? "indexing…" : document.status}</span>
+                  </div>
+                  {activeDocumentId === document.id ? <CheckCircle2 size={18} /> : null}
+                </button>
+              );
+            })
           )}
         </div>
       </aside>

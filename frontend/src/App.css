@@ -27,24 +27,48 @@
   display: flex;
   align-items: center;
   gap: 12px;
+  padding: 4px;
+  margin: -4px;
+  border-radius: var(--kh-radius-md);
+  text-align: left;
+  transition: background-color 0.15s;
 }
 
+.kh-brand:hover {
+  background: var(--kh-surface-muted);
+}
+
+/* The emblem is a full-colour transparent seal, so it sits on the surface
+   rather than in a filled tile the way the old glyph did. */
 .kh-brand-mark {
   display: grid;
   place-items: center;
-  width: 38px;
-  height: 38px;
+  width: 44px;
+  height: 44px;
   flex-shrink: 0;
-  border-radius: var(--kh-radius-sm);
-  background: var(--kh-accent);
-  color: var(--kh-accent-contrast);
 }
 
-.kh-brand h1 {
+.kh-brand-mark img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.kh-brand-text {
+  display: block;
+  min-width: 0;
+}
+
+.kh-brand-name {
+  display: block;
   font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--kh-text);
 }
 
-.kh-brand p {
+.kh-brand-tagline {
+  display: block;
   margin-top: 2px;
   font-size: 12px;
   color: var(--kh-text-muted);
@@ -158,11 +182,38 @@
   border-bottom: 1px solid var(--kh-border);
 }
 
-.kh-topbar h2 {
+.kh-topbar-heading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+/* Only needed where the sidebar brand is gone. */
+.kh-topbar-mark {
+  display: none;
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+}
+
+.kh-topbar-mark img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+@media (max-width: 860px) {
+  .kh-topbar-mark {
+    display: block;
+  }
+}
+
+.kh-topbar h1 {
   font-size: 18px;
 }
 
-.kh-topbar > div > p {
+.kh-topbar p {
   margin-top: 2px;
   font-size: 13px;
   color: var(--kh-text-muted);
@@ -201,6 +252,7 @@
   min-height: 0;
   overflow: auto;
   padding: 24px 28px;
+  animation: kh-rise 0.25s ease-out both;
 }
 
 /* ---------- Chat panel ---------- */
@@ -277,6 +329,7 @@
   display: flex;
   gap: 12px;
   max-width: 80%;
+  animation: kh-rise 0.28s ease-out both;
 }
 
 .message-row.user {
@@ -357,7 +410,7 @@
 .markdown-body code {
   padding: 1px 5px;
   border-radius: 4px;
-  background: rgba(0, 0, 0, 0.08);
+  background: var(--kh-accent-soft);
   font-size: 0.9em;
 }
 
@@ -368,24 +421,49 @@
   margin-top: 2px;
 }
 
-.source-list span {
+.source-pill {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 3px 9px;
+  gap: 6px;
+  padding: 3px 4px 3px 9px;
   border-radius: 999px;
   background: var(--kh-surface-muted);
   border: 1px solid var(--kh-border);
   font-size: 11px;
   color: var(--kh-text-muted);
-  max-width: 260px;
+  max-width: 300px;
   white-space: nowrap;
+  animation: kh-rise 0.3s ease-out both;
+}
+
+/* Only the section title is allowed to shrink; `min-width: 0` is what
+   permits it to ellipsize inside the flex row. */
+.source-name {
   overflow: hidden;
   text-overflow: ellipsis;
+  min-width: 0;
+}
+
+/* `flex-shrink: 0` is the whole point — the page number used to be the tail
+   of one flat string and was always the first thing the ellipsis ate. */
+.source-page {
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--kh-accent);
+  color: var(--kh-accent-contrast);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
 }
 
 .source-list svg {
   flex-shrink: 0;
+}
+
+/* No page metadata (chunks indexed before the page columns existed). */
+.source-pill:not(:has(.source-page)) {
+  padding-right: 9px;
 }
 
 .thinking-bubble {
@@ -638,17 +716,30 @@
   }
 }
 
-.process-grid > div {
+.process-step {
   padding: 14px;
   border-radius: var(--kh-radius-sm);
+  border: 1px solid transparent;
   background: var(--kh-surface-muted);
+  transition: transform 0.15s, box-shadow 0.15s, border-color 0.15s;
 }
 
-.process-grid h4 {
+.process-step:hover {
+  transform: translateY(-1px);
+  border-color: var(--kh-border);
+  box-shadow: var(--kh-shadow-md);
+}
+
+/* ProcessStep renders <strong>, so the old `.process-grid h4` rule never
+   matched and these titles went unstyled. */
+.process-step strong {
+  display: block;
   font-size: 13px;
+  font-weight: 600;
+  color: var(--kh-text);
 }
 
-.process-grid p {
+.process-step p {
   margin-top: 4px;
   font-size: 12px;
   color: var(--kh-text-muted);
@@ -783,11 +874,14 @@
   border-radius: var(--kh-radius-sm);
   border: 1px solid var(--kh-border);
   text-align: left;
-  transition: border-color 0.15s, background-color 0.15s;
+  transition: border-color 0.15s, background-color 0.15s, transform 0.15s,
+    box-shadow 0.15s;
 }
 
-.document-card:hover {
+.document-card:hover:not(:disabled) {
   background: var(--kh-surface-muted);
+  transform: translateY(-1px);
+  box-shadow: var(--kh-shadow-md);
 }
 
 .document-card.is-selected {
@@ -825,4 +919,143 @@
   font-size: 11.5px;
   color: var(--kh-text-muted);
   text-transform: capitalize;
+}
+
+/* ---------- Landing ---------- */
+
+.kh-landing {
+  display: grid;
+  place-items: center;
+  min-height: 100vh;
+  padding: 48px 24px;
+  background:
+    radial-gradient(
+      circle at 50% 0%,
+      var(--kh-accent-soft) 0%,
+      transparent 60%
+    ),
+    var(--kh-bg);
+}
+
+.kh-landing-inner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  width: 100%;
+  max-width: 720px;
+}
+
+.kh-landing-emblem {
+  width: 120px;
+  height: 120px;
+  object-fit: contain;
+  animation: kh-emblem-in 0.5s ease-out both;
+}
+
+.kh-landing-title {
+  margin-top: 22px;
+  font-size: 38px;
+  letter-spacing: -0.02em;
+  animation: kh-rise 0.5s ease-out 0.1s both;
+}
+
+.kh-landing-subtitle {
+  margin-top: 12px;
+  max-width: 480px;
+  font-size: 15px;
+  line-height: 1.6;
+  color: var(--kh-text-muted);
+  animation: kh-rise 0.5s ease-out 0.18s both;
+}
+
+.kh-landing-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 28px;
+  padding: 12px 22px;
+  border-radius: 999px;
+  background: var(--kh-accent);
+  color: var(--kh-accent-contrast);
+  font-size: 15px;
+  font-weight: 600;
+  box-shadow: var(--kh-shadow-md);
+  transition: transform 0.15s, background-color 0.15s;
+  animation: kh-rise 0.5s ease-out 0.26s both;
+}
+
+.kh-landing-cta:hover {
+  background: var(--kh-accent-strong);
+  transform: translateY(-2px);
+}
+
+.kh-landing-cta svg {
+  transition: transform 0.15s;
+}
+
+.kh-landing-cta:hover svg {
+  transform: translateX(3px);
+}
+
+.kh-landing-features {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 14px;
+  width: 100%;
+  margin-top: 48px;
+  text-align: left;
+  animation: kh-rise 0.5s ease-out 0.34s both;
+}
+
+@media (max-width: 700px) {
+  .kh-landing-features {
+    grid-template-columns: 1fr;
+  }
+}
+
+.kh-landing-feature {
+  padding: 18px;
+  border-radius: var(--kh-radius-md);
+  border: 1px solid var(--kh-border);
+  background: var(--kh-surface);
+  transition: transform 0.15s, box-shadow 0.15s;
+}
+
+.kh-landing-feature:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--kh-shadow-md);
+}
+
+.kh-landing-feature-icon {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  margin-bottom: 12px;
+  border-radius: var(--kh-radius-sm);
+  background: var(--kh-accent-soft);
+  color: var(--kh-accent-strong);
+}
+
+.kh-landing-feature strong {
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.kh-landing-feature p {
+  margin-top: 5px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--kh-text-muted);
+}
+
+.kh-landing-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 32px;
+  font-size: 12.5px;
+  color: var(--kh-text-muted);
+  animation: kh-fade 0.5s ease-out 0.45s both;
 }

@@ -38,6 +38,9 @@ def search(
             "chunk_index": chunk.chunk_index,
             "distance": float(distance),
             "similarity": round(1 - float(distance), 4),
+            "section_title": chunk.section_title,
+            "page_start": chunk.page_start,
+            "page_end": chunk.page_end,
             "text": chunk.text,
         }
         for chunk, distance in chunks

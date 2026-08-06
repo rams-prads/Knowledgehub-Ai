@@ -1,5 +1,7 @@
 from sentence_transformers import SentenceTransformer
 
+from app.core.config import settings
+
 
 class EmbeddingService:
 
@@ -12,16 +14,35 @@ class EmbeddingService:
             print("Loading embedding model...")
 
             EmbeddingService._model = SentenceTransformer(
-                "sentence-transformers/all-MiniLM-L6-v2"
+                settings.EMBEDDING_MODEL_NAME
             )
 
             print("Embedding model loaded!")
 
-    def generate_embedding(
+    def embed_query(
         self,
         text: str,
     ) -> list[float]:
 
-        embedding = EmbeddingService._model.encode(text)
+        # bge v1.5 convention: instruction prefix on queries only
+        embedding = EmbeddingService._model.encode(
+            settings.BGE_QUERY_PREFIX + text,
+            normalize_embeddings=True,
+        )
 
         return embedding.tolist()
+
+    def embed_passages(
+        self,
+        texts: list[str],
+    ) -> list[list[float]]:
+
+        # Passages are embedded WITHOUT the query prefix
+        embeddings = EmbeddingService._model.encode(
+            texts,
+            batch_size=settings.EMBED_BATCH_SIZE,
+            normalize_embeddings=True,
+            show_progress_bar=False,
+        )
+
+        return embeddings.tolist()

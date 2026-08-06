@@ -1,4 +1,5 @@
-from sqlalchemy import Column, String, Integer, DateTime, ForeignKey, Text, Index
+from sqlalchemy import Column, String, Integer, DateTime, ForeignKey, Text, Index, Computed
+from sqlalchemy.dialects.postgresql import TSVECTOR
 from sqlalchemy.orm import relationship
 from datetime import datetime
 from pgvector.sqlalchemy import Vector
@@ -25,6 +26,23 @@ class Chunk(Base):
     )
     embedding = Column(
     Vector(384),
+    nullable=True,
+    )
+    section_title = Column(
+    String(300),
+    nullable=True,
+    )
+    page_start = Column(
+    Integer,
+    nullable=True,
+    )
+    page_end = Column(
+    Integer,
+    nullable=True,
+    )
+    text_search = Column(
+    TSVECTOR,
+    Computed("to_tsvector('english', text)", persisted=True),
     nullable=True,
     )
     created_at = Column(

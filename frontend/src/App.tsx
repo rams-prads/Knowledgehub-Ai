@@ -1,42 +1,28 @@
-import { Database, FileUp, MessageSquareText } from "lucide-react";
+import { FileUp, MessageSquareText } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 
 import ChatWindow from "./components/chat/ChatWindow";
+import LandingPage from "./components/landing/LandingPage";
 import UploadPanel from "./components/upload/UploadPanel";
+import { useDocuments } from "./hooks/useDocuments";
 import { getHealth } from "./services/api";
 import type { DocumentRecord, RetrievalScope } from "./types/api";
 import "./App.css";
 
-type AppTab = "upload" | "chat";
+type AppTab = "landing" | "upload" | "chat";
 type BackendStatus = "checking" | "healthy" | "offline";
 
-const documentsStorageKey = "knowledgehub.documents";
 const scopeStorageKey = "knowledgehub.retrievalScope";
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<AppTab>("upload");
-  const [documents, setDocuments] = useState<DocumentRecord[]>(() => {
-    const storedDocuments = window.localStorage.getItem(documentsStorageKey);
-    if (!storedDocuments) {
-      return [];
-    }
-
-    try {
-      return JSON.parse(storedDocuments) as DocumentRecord[];
-    } catch {
-      return [];
-    }
-  });
+  const [activeTab, setActiveTab] = useState<AppTab>("landing");
+  const { documents, addDocument } = useDocuments();
   const [activeDocumentId, setActiveDocumentId] = useState<string | null>(null);
   const [backendStatus, setBackendStatus] = useState<BackendStatus>("checking");
   const [retrievalScope, setRetrievalScope] = useState<RetrievalScope>(() =>
     window.localStorage.getItem(scopeStorageKey) === "session" ? "session" : "database",
   );
-
-  useEffect(() => {
-    window.localStorage.setItem(documentsStorageKey, JSON.stringify(documents));
-  }, [documents]);
 
   useEffect(() => {
     window.localStorage.setItem(scopeStorageKey, retrievalScope);
@@ -57,26 +43,39 @@ export default function App() {
   }, []);
 
   function handleDocumentUploaded(document: DocumentRecord) {
-    setDocuments((current) => [
-      document,
-      ...current.filter((item) => item.id !== document.id),
-    ]);
-    setActiveDocumentId(document.id);
-    setActiveTab("chat");
+    // Documents index in the background now — stay on the upload tab so
+    // the user can watch the status flip to "ready".
+    addDocument(document);
+  }
+
+  if (activeTab === "landing") {
+    return (
+      <LandingPage
+        backendStatus={backendStatus}
+        onStart={() => setActiveTab("upload")}
+      />
+    );
   }
 
   return (
     <div className="kh-app">
       <aside className="kh-sidebar">
-        <div className="kh-brand">
-          <div className="kh-brand-mark">
-            <Database size={20} />
-          </div>
-          <div>
-            <h1>KnowledgeHub AI</h1>
-            <p>Private document assistant</p>
-          </div>
-        </div>
+        <button
+          className="kh-brand"
+          type="button"
+          title="Back to the start screen"
+          onClick={() => setActiveTab("landing")}
+        >
+          <span className="kh-brand-mark">
+            <img src="/ipu-logo.png" alt="Guru Gobind Singh Indraprastha University" />
+          </span>
+          {/* Spans, not h1/p: a <button> may only contain phrasing content.
+              The page heading lives in the topbar. */}
+          <span className="kh-brand-text">
+            <span className="kh-brand-name">KnowledgeHub AI</span>
+            <span className="kh-brand-tagline">Private document assistant</span>
+          </span>
+        </button>
 
         <nav className="kh-nav" aria-label="Main navigation">
           <NavButton
@@ -108,13 +107,25 @@ export default function App() {
 
       <main className="kh-main">
         <header className="kh-topbar">
-          <div>
-            <h2>{activeTab === "upload" ? "Document upload" : "Knowledge chat"}</h2>
-            <p>
-              {activeTab === "upload"
-                ? "Add source material for your assistant."
-                : "Ask questions against your indexed documents."}
-            </p>
+          <div className="kh-topbar-heading">
+            {/* The sidebar (and with it the brand) is hidden below 860px —
+                keep the mark visible on small screens. */}
+            <button
+              className="kh-topbar-mark"
+              type="button"
+              title="Back to the start screen"
+              onClick={() => setActiveTab("landing")}
+            >
+              <img src="/ipu-logo.png" alt="Guru Gobind Singh Indraprastha University" />
+            </button>
+            <div>
+              <h1>{activeTab === "upload" ? "Document upload" : "Knowledge chat"}</h1>
+              <p>
+                {activeTab === "upload"
+                  ? "Add source material for your assistant."
+                  : "Ask questions against your indexed documents."}
+              </p>
+            </div>
           </div>
 
           <div className="kh-mobile-tabs">
@@ -131,7 +142,9 @@ export default function App() {
           </div>
         </header>
 
-        <section className="kh-workspace">
+        {/* Keyed so the cross-fade replays on every tab change. The panels
+            already remount on switch, so this costs no extra state. */}
+        <section className="kh-workspace" key={activeTab}>
           {activeTab === "upload" ? (
             <UploadPanel
               activeDocumentId={activeDocumentId}
