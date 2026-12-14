@@ -4,8 +4,10 @@
 > and the model will instantly know the architecture, decisions, and state of this
 > project. Keep it updated when the pipeline changes.
 >
-> Last updated: 2026-08-07 (after the blue/white redesign, the page-number rework,
-> and the single-origin local hosting setup; all committed)
+> Last updated: 2026-12-14 (upgrade phases 1 and 2 on branch
+> `claude/knowledgehub-upgrade-gjvyrp`: tests, evaluation harness, and the
+> retrieval/answer-quality upgrade). The section "Upgrade, December 2026" below
+> supersedes older statements further down where they disagree.
 
 ## What this project is
 
@@ -20,7 +22,82 @@ Postgres+pgvector, and a chat UI streams grounded answers with section + page ci
 - **Python env (dev machine):** conda env `knowledgehub` (Python 3.12) at `C:\Users\pvrk2\anaconda3\envs\knowledgehub`. It is now first on PATH, so bare `python` resolves to 3.12.13 — but a 3.14 without the deps also exists on this machine, so prefer the explicit path when in doubt (the stray `cpython-314` `.pyc` files are the scar from running under it).
 - **Python env (hosted machine):** plain `backend/.venv` from `backend/requirements.txt`, created by `scripts/setup.ps1`. No conda on the target.
 
-## Architecture / pipeline (end to end)
+
+## Upgrade, December 2026
+
+Work happens on branch `claude/knowledgehub-upgrade-gjvyrp`, one phase per pull
+request, so `main` stays clean.
+
+### Phase 1: measuring quality
+
+- `backend/tests/`: pytest suite. Unit tests (chunking, parser, context builder,
+  fusion, quote verification) need nothing. Tests marked `db` (`tests/test_api.py`)
+  run the whole API against a real Postgres + pgvector database named by
+  `TEST_DATABASE_URL`, with small fake models from `tests/conftest.py` (bag-of-words
+  embedder, word-overlap reranker, an LLM that quotes the best passage), so they run
+  offline in seconds. They are skipped when `TEST_DATABASE_URL` is unset. The `db`
+  fixture drops and rebuilds the schema with the real migrations, so never point
+  it at the real database.
+- `backend/eval/`: `run.py` asks a question set (`questions.jsonl`) through the live
+  API and reports hit@1/3/k, MRR, phrase recall, page-citation accuracy, quotes
+  verified, not-found accuracy, false not-found rate and (optional) Gemini-judged
+  faithfulness; results are saved to `eval/results/` and `--compare` diffs two runs.
+  `generate.py` drafts questions from indexed chunks for a human to check. See
+  `eval/README.md`.
+- Fixed the `useDocuments.ts` lint error; `npm run lint` is clean.
+
+### Phase 2: retrieval and answer quality
+
+Pipeline now:
+
+```
+question + history
+ -> query_service.plan: small talk skips search; follow-ups rewritten into a
+    standalone question plus 2 rephrasings and keywords (Gemini fast model,
+    JSON schema; rule-based fallback when Gemini is off or fails)
+ -> retrieval_service.retrieve:
+      vector leg per query (HNSW, ef_search 100, MIN_SIMILARITY prune)
+    + keyword leg (OR'ed to_tsquery over the words, ts_rank_cd)
+    + reference leg ("Section 12", "Ordinance 5" matched against section_title)
+    -> RRF fusion -> cross-encoder rerank (bge-reranker-base, local, CPU)
+    -> RERANK_MIN_SCORE gate: below it the question counts as not covered,
+       Gemini is NOT called, and the answer lists the closest provisions
+    -> +-1 neighbour expansion (is_neighbor = true)
+ -> prompt: system prompt + mode (answer | dispute) + conversation rules,
+    history sent as real chat turns
+ -> Gemini with fallback chain (GEMINI_MODEL then GEMINI_FALLBACK_MODELS),
+    retries on 408/429/5xx, clear 503 when every model fails
+ -> verification_service: every quoted passage is matched against the
+    retrieved chunks (word shingles), cited pages checked against source pages
+```
+
+- **Dispute mode** (`mode: "dispute"` on `/chat`): reads `DISPUTE_TOP_K` passages
+  and answers as Issue / Relevant provisions / Conflicts and gaps / Position on
+  each side / Conclusion from the documents.
+- **SSE events** from `/chat/stream`: `status` (understanding, searching, writing),
+  `query`, `sources` (with `confidence`), `delta`, `verification`, `done`, `error`.
+  The stream opens its own DB session.
+- **Ingestion**: PDF (with table extraction to Markdown and Tesseract OCR for
+  scanned pages when Tesseract is installed), Word `.docx` (paragraphs and tables
+  in order), `.txt` and `.md`. Duplicate files (same sha256) are not indexed
+  twice. Documents carry `content_hash`, `file_size`, `file_type`, `page_count`,
+  `warnings`; chunks carry `page_index` (physical PDF page, for opening the
+  viewer at the right page; `page_start` stays the printed label).
+- **Document API**: `GET /documents/{id}`, `/file` (inline, for the viewer),
+  `/outline`, `/chunks?start&limit`, `PATCH` rename, `POST /reindex`, `DELETE`.
+  `GET /info` reports models and switches to the UI.
+- **Embedding column** is now dimensionless in the model. On startup
+  `main.check_vector_dimension` resizes an empty column to the configured model,
+  and refuses to start (with the fix in the message) when stored vectors have
+  another size. `python -m scripts.reembed_all --rebuild` resizes and re-embeds.
+- Migration `c71e2d9a4b01` (new document/chunk columns, backfills `page_index`);
+  the embeddings migration now runs `CREATE EXTENSION IF NOT EXISTS vector`, so
+  a fresh database (Docker, Supabase) needs no manual step.
+- `MIN_SIMILARITY` default is 0.45: the reranker is now the main relevance
+  gate, so the vector floor only trims obvious noise. A `.env` that still sets
+  0.52 keeps working.
+
+## Architecture / pipeline (end to end) (before the upgrade)
 
 ```
 PDF upload → file saved + Document(status="processing") committed → HTTP 200 in <1 s

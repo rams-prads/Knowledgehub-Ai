@@ -82,13 +82,19 @@ class ChunkingService:
                     section["end"],
                 )
 
+                page_start, page_index = self._page_at(page_offsets, span_start)
+                page_end, _ = self._page_at(page_offsets, span_end - 1)
+
                 chunks.append(
                     {
                         "chunk_index": chunk_index,
                         "text": piece_text,
                         "section_title": section["section_title"],
-                        "page_start": self._page_at(page_offsets, span_start),
-                        "page_end": self._page_at(page_offsets, span_end - 1),
+                        "page_start": page_start,
+                        "page_end": page_end,
+                        # Physical page, for opening the file at the right
+                        # place (printed numbers can differ).
+                        "page_index": page_index,
                     }
                 )
 
@@ -148,20 +154,20 @@ class ChunkingService:
 
         for page in pages:
 
-            page_offsets.append((offset, page["page_number"]))
+            page_offsets.append((offset, page.get("page_number"), page.get("page_index")))
             parts.append(page["text"])
             offset += len(page["text"]) + 1  # +1 for the joining "\n"
 
         return "\n".join(parts), page_offsets
 
-    def _page_at(self, page_offsets, char_offset: int) -> int:
+    def _page_at(self, page_offsets, char_offset: int):
+        """(printed page, physical page) holding char_offset."""
 
-        index = bisect_right(
-            page_offsets,
-            (char_offset, float("inf")),
-        )
+        starts = [entry[0] for entry in page_offsets]
+        index = bisect_right(starts, char_offset)
+        entry = page_offsets[max(index - 1, 0)]
 
-        return page_offsets[max(index - 1, 0)][1]
+        return entry[1], entry[2]
 
     def _is_banner(self, stripped: str, section_title: str | None) -> bool:
 

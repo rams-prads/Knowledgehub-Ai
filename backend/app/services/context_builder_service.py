@@ -14,11 +14,14 @@ class ContextBuilderService:
         if max_characters is None:
             max_characters = settings.CONTEXT_MAX_CHARS
 
+        # Accept retrieval Hits or (chunk, distance) pairs.
+        plain = [getattr(item, "chunk", None) or item[0] for item in chunks]
+
         # Sort into document order and group contiguous chunks so the
         # model reads coherent passages instead of shuffled fragments.
         ordered = sorted(
-            chunks,
-            key=lambda pair: (pair[0].document_id, pair[0].chunk_index),
+            plain,
+            key=lambda chunk: (chunk.document_id, chunk.chunk_index),
         )
 
         runs = self._group_runs(ordered)
@@ -43,7 +46,7 @@ class ContextBuilderService:
         runs = []
         current = []
 
-        for chunk, distance in ordered:
+        for chunk in ordered:
 
             # A run must stay within one section: the block header
             # carries a single section title and page range, so merging

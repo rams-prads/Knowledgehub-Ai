@@ -1,140 +1,305 @@
+"""The question-answering pipeline.
+
+    question + history
+        → QueryService        standalone question, phrasings, keywords
+        → RetrievalService    hybrid search, rerank, confidence
+        → (not found?)        honest "not found" + nearest provisions, no LLM call
+        → PromptBuilder       system rules + context + question
+        → Gemini              answer (streamed)
+        → VerificationService quotes and pages checked against the sources
+
+The streaming variant reports each stage as it happens so the UI can show
+"Understanding the question → Searching → Writing" instead of a spinner.
+"""
+
 import json
+import logging
+from dataclasses import dataclass, field
 
 from sqlalchemy.orm import Session
 
-from app.services.retrieval_service import RetrievalService
+from app.core.config import settings
+from app.database.database import SessionLocal
+from app.prompts.prompt_builder import PromptBuilder
+from app.prompts.templates import SMALL_TALK_PROMPT
+from app.providers.gemini_provider import ChatTurn, LLMNotConfiguredError, LLMUnavailableError
+from app.schemas.search import ChatRequest
 from app.services.context_builder_service import ContextBuilderService
 from app.services.llm_service import LLMService
-from app.prompts.prompt_builder import PromptBuilder
+from app.services.query_service import QueryPlan, QueryService
+from app.services.retrieval_service import Hit, RetrievalResult, RetrievalService
+from app.services.verification_service import VerificationService
 
-NO_CONTEXT_ANSWER = (
-    "I couldn't find any relevant information in the uploaded documents."
+logger = logging.getLogger(__name__)
+
+NO_CONTEXT_ANSWER = "I couldn't find this in the indexed documents."
+
+NOT_FOUND_HINT = (
+    "Try the exact term the rules use (for example \"Board of Management\" "
+    "rather than \"the board\"), or name the instrument (\"Ordinance 11\")."
 )
+
+# Per-message cap on history sent to Gemini (long answers repeat context).
+HISTORY_CHARS = 3000
 
 
 def sse_event(event: str, data: dict) -> str:
-    return f"event: {event}\ndata: {json.dumps(data)}\n\n"
+    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+
+def hit_location(hit: Hit) -> str:
+
+    chunk = hit.chunk
+    name = chunk.document.original_filename if chunk.document else chunk.document_id
+    parts = [chunk.section_title or "Untitled passage", name]
+
+    if chunk.page_start is not None:
+
+        if chunk.page_end and chunk.page_end != chunk.page_start:
+            parts.append(f"pp. {chunk.page_start}-{chunk.page_end}")
+        else:
+            parts.append(f"p. {chunk.page_start}")
+
+    return f"{parts[0]} ({', '.join(parts[1:])})"
+
+
+def build_sources(hits: list[Hit]) -> list[dict]:
+
+    return [
+        {
+            "document_id": hit.chunk.document_id,
+            "filename": (
+                hit.chunk.document.original_filename if hit.chunk.document else hit.chunk.document_id
+            ),
+            "chunk_index": hit.chunk.chunk_index,
+            "similarity": round(hit.similarity, 4) if hit.similarity is not None else None,
+            "score": round(hit.score, 4) if hit.score is not None else None,
+            "section_title": hit.chunk.section_title,
+            "page_start": hit.chunk.page_start,
+            "page_end": hit.chunk.page_end,
+            "page_index": getattr(hit.chunk, "page_index", None),
+            "is_neighbor": hit.is_neighbor,
+            "text": hit.chunk.text,
+        }
+        for hit in hits
+    ]
+
+
+def not_found_answer(result: RetrievalResult) -> str:
+
+    answer = NO_CONTEXT_ANSWER
+
+    if result.nearest:
+        closest = "\n".join(f"- {hit_location(hit)}" for hit in result.nearest)
+        answer += (
+            "\n\nNone of the passages I found answers it directly. "
+            f"The closest provisions were:\n\n{closest}"
+        )
+
+    return f"{answer}\n\n{NOT_FOUND_HINT}"
+
+
+@dataclass
+class Prepared:
+    """Everything decided before the model is called."""
+
+    plan: QueryPlan
+    result: RetrievalResult | None = None
+    history: list[ChatTurn] = field(default_factory=list)
+    system: str | None = None
+    prompt: str | None = None
+    # Set when no LLM call is needed (not found).
+    fixed_answer: str | None = None
+
+    @property
+    def hits(self) -> list[Hit]:
+        return self.result.hits if self.result else []
+
+    def query_info(self) -> dict:
+
+        return {
+            "standalone": self.plan.standalone,
+            "variants": self.plan.variants,
+            "keywords": self.plan.keywords,
+            "rewritten_by": self.plan.rewritten_by,
+        }
+
+    def confidence(self) -> dict:
+
+        result = self.result
+
+        return {
+            "found": bool(result and result.hits),
+            "top_score": round(result.top_score, 4) if result and result.top_score is not None else None,
+            "reranked": bool(result and result.reranked),
+        }
 
 
 class ChatService:
 
     def __init__(self):
 
+        self.query = QueryService()
         self.retrieval = RetrievalService()
         self.context_builder = ContextBuilderService()
         self.llm = LLMService()
         self.prompt_builder = PromptBuilder()
+        self.verifier = VerificationService()
 
-    def chat(
-        self,
-        question: str,
-        db: Session,
-        top_k: int = 5,
-        document_id: str | None = None,
-        document_ids: list[str] | None = None,
-    ):
+    # ------------------------------------------------------------- stages
 
-        # Step 1: Retrieve relevant chunks
-        chunks = self.retrieval.retrieve_chunks(
-            query=question,
-            db=db,
+    @staticmethod
+    def history_turns(request: ChatRequest) -> list[ChatTurn]:
+
+        turns = [
+            ChatTurn(m.role, m.content[:HISTORY_CHARS])
+            for m in request.history
+            if m.content.strip()
+        ]
+
+        return turns[-settings.HISTORY_MESSAGES:]
+
+    def understand(self, request: ChatRequest) -> Prepared:
+
+        history = self.history_turns(request)
+        plan = self.query.plan(request.query, history)
+
+        return Prepared(plan=plan, history=history)
+
+    def search(self, prepared: Prepared, request: ChatRequest, db: Session) -> Prepared:
+
+        if not prepared.plan.needs_retrieval:
+            prepared.system = SMALL_TALK_PROMPT.strip()
+            prepared.prompt = request.query
+            return prepared
+
+        top_k = request.top_k or (
+            settings.DISPUTE_TOP_K if request.mode == "dispute" else settings.TOP_K
+        )
+
+        prepared.result = self.retrieval.retrieve(
+            prepared.plan,
+            db,
             top_k=top_k,
-            document_id=document_id,
-            document_ids=document_ids,
-        )
-        if not chunks:
-            return {
-                "answer": NO_CONTEXT_ANSWER,
-                "sources": [],
-            }
-
-        # Step 2: Build prompt
-        context = self.context_builder.build_context(
-            chunks=chunks,
+            document_id=request.document_id,
+            document_ids=request.document_ids,
         )
 
-        prompt = self.prompt_builder.build(
-            question=question,
-            context=context,
+        if not prepared.result.hits:
+            prepared.fixed_answer = not_found_answer(prepared.result)
+            return prepared
+
+        context = self.context_builder.build_context(prepared.result.hits)
+
+        prepared.system = self.prompt_builder.system_prompt(
+            mode=request.mode, has_history=bool(prepared.history)
+        )
+        prepared.prompt = self.prompt_builder.user_prompt(
+            request.query, context, prepared.plan.standalone
         )
 
-        # Step 3: Generate answer
-        answer = self.llm.generate_answer(
-            prompt
+        return prepared
+
+    def prepare(self, request: ChatRequest, db: Session) -> Prepared:
+
+        return self.search(self.understand(request), request, db)
+
+    # ------------------------------------------------------------ blocking
+
+    def chat(self, request: ChatRequest, db: Session) -> dict:
+
+        prepared = self.prepare(request, db)
+
+        if prepared.fixed_answer is not None:
+            answer = prepared.fixed_answer
+        else:
+            answer = self.llm.generate_answer(
+                prepared.prompt, system=prepared.system, history=prepared.history
+            )
+
+        return self._final_payload(prepared, answer)
+
+    def _final_payload(self, prepared: Prepared, answer: str) -> dict:
+
+        verification = (
+            self.verifier.verify(answer, prepared.hits)
+            if prepared.hits and prepared.fixed_answer is None
+            else None
         )
 
         return {
             "answer": answer,
-            "sources": self._build_sources(chunks),
+            "sources": build_sources(prepared.hits),
+            "verification": verification,
+            "query": prepared.query_info(),
+            "confidence": prepared.confidence(),
         }
 
-    def chat_stream(
-        self,
-        question: str,
-        db: Session,
-        top_k: int = 5,
-        document_id: str | None = None,
-        document_ids: list[str] | None = None,
-    ):
-        """Streaming variant. Retrieval, context, and sources are built
-        eagerly while the request's DB session is alive; the returned
-        generator only talks to Gemini."""
+    # ----------------------------------------------------------- streaming
 
-        chunks = self.retrieval.retrieve_chunks(
-            query=question,
-            db=db,
-            top_k=top_k,
-            document_id=document_id,
-            document_ids=document_ids,
-        )
+    def chat_stream(self, request: ChatRequest, on_complete=None):
+        """SSE generator. Opens its own DB session, because the request's
+        session may be closed before a streaming response finishes.
 
-        sources = self._build_sources(chunks)
-
-        prompt = None
-
-        if chunks:
-
-            context = self.context_builder.build_context(chunks=chunks)
-
-            prompt = self.prompt_builder.build(
-                question=question,
-                context=context,
-            )
+        Events: status, query, sources, delta, verification, done, error.
+        on_complete(db, prepared, answer, payload) runs after the answer is
+        finished (used to save the conversation)."""
 
         def event_stream():
 
-            yield sse_event("sources", {"sources": sources})
+            db = SessionLocal()
 
             try:
-                if prompt is None:
-                    yield sse_event("delta", {"text": NO_CONTEXT_ANSWER})
+                yield sse_event("status", {"stage": "understanding", "message": "Understanding the question"})
+                prepared = self.understand(request)
+                yield sse_event("query", prepared.query_info())
+
+                if prepared.plan.needs_retrieval:
+                    yield sse_event("status", {"stage": "searching", "message": "Searching the documents"})
+
+                self.search(prepared, request, db)
+                yield sse_event("sources", {"sources": build_sources(prepared.hits), "confidence": prepared.confidence()})
+
+                if prepared.fixed_answer is not None:
+                    answer = prepared.fixed_answer
+                    yield sse_event("delta", {"text": answer})
 
                 else:
-                    for text in self.llm.generate_answer_stream(prompt):
-                        yield sse_event("delta", {"text": text})
+                    yield sse_event("status", {"stage": "writing", "message": "Writing the answer"})
+                    pieces = []
 
-                yield sse_event("done", {"finish_reason": "stop"})
+                    for piece in self.llm.generate_answer_stream(
+                        prepared.prompt, system=prepared.system, history=prepared.history
+                    ):
+                        pieces.append(piece)
+                        yield sse_event("delta", {"text": piece})
 
-            except Exception as error:
+                    answer = "".join(pieces)
+
+                payload = self._final_payload(prepared, answer)
+
+                if payload["verification"] is not None:
+                    yield sse_event("verification", payload["verification"])
+
+                done = {"finish_reason": "stop"}
+
+                if on_complete is not None:
+                    try:
+                        done.update(on_complete(db, prepared, answer, payload) or {})
+                    except Exception:
+                        logger.exception("Saving the conversation failed")
+                        db.rollback()
+
+                yield sse_event("done", done)
+
+            except (LLMNotConfiguredError, LLMUnavailableError) as error:
                 yield sse_event("error", {"message": str(error)})
 
+            except Exception as error:
+                logger.exception("Chat stream failed")
+                yield sse_event("error", {"message": f"Something went wrong: {error}"})
+
+            finally:
+                db.close()
+
         return event_stream()
-
-    def _build_sources(self, chunks):
-
-        return [
-            {
-                "document_id": chunk.document_id,
-                "filename": (
-                    chunk.document.original_filename
-                    if chunk.document
-                    else chunk.document_id
-                ),
-                "chunk_index": chunk.chunk_index,
-                "similarity": round(1 - float(distance), 4),
-                "section_title": chunk.section_title,
-                "page_start": chunk.page_start,
-                "page_end": chunk.page_end,
-            }
-            for chunk, distance in chunks
-        ]

@@ -2,7 +2,9 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
 from app.database.database import get_db
-from app.schemas.search import SearchRequest
+from app.schemas.search import ChatRequest, SearchRequest
+from app.services.chat_service import ChatService, build_sources
+from app.services.query_service import QueryService
 from app.services.retrieval_service import RetrievalService
 
 router = APIRouter(
@@ -10,6 +12,7 @@ router = APIRouter(
     tags=["Search"]
 )
 
+query_service = QueryService()
 retrieval_service = RetrievalService()
 
 
@@ -18,30 +21,20 @@ def search(
     request: SearchRequest,
     db: Session = Depends(get_db),
 ):
+    """Retrieval only, no answer: the same query understanding, hybrid
+    search and reranking chat uses. Ranked hits come first, then their
+    neighbouring chunks (is_neighbor = true)."""
 
-    chunks = retrieval_service.retrieve_chunks(
-        query=request.query,
-        db=db,
+    history = ChatService.history_turns(ChatRequest(**request.model_dump()))
+
+    plan = query_service.plan(request.query, history)
+
+    result = retrieval_service.retrieve(
+        plan,
+        db,
         top_k=request.top_k,
         document_id=request.document_id,
         document_ids=request.document_ids,
     )
 
-    return [
-        {
-            "document_id": chunk.document_id,
-            "filename": (
-                chunk.document.original_filename
-                if chunk.document
-                else chunk.document_id
-            ),
-            "chunk_index": chunk.chunk_index,
-            "distance": float(distance),
-            "similarity": round(1 - float(distance), 4),
-            "section_title": chunk.section_title,
-            "page_start": chunk.page_start,
-            "page_end": chunk.page_end,
-            "text": chunk.text,
-        }
-        for chunk, distance in chunks
-    ]
+    return build_sources(result.hits)

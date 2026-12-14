@@ -24,8 +24,10 @@ class Chunk(Base):
     Text,
     nullable=False
     )
+    # Dimension comes from the embedding model and lives in the database
+    # (see app/database/vector_schema.py and scripts/reembed_all.py).
     embedding = Column(
-    Vector(384),
+    Vector(),
     nullable=True,
     )
     section_title = Column(
@@ -37,6 +39,10 @@ class Chunk(Base):
     nullable=True,
     )
     page_end = Column(
+    Integer,
+    nullable=True,
+    )
+    page_index = Column(
     Integer,
     nullable=True,
     )

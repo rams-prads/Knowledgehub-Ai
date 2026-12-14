@@ -1,6 +1,14 @@
+import logging
 import unicodedata
+from pathlib import Path
 
 import fitz
+
+from app.core.config import settings
+
+logger = logging.getLogger(__name__)
+
+SUPPORTED_EXTENSIONS = {".pdf", ".docx", ".txt", ".md"}
 
 # Unicode categories that only ever carry PDF extraction junk:
 #   Cc control chars, Cf format chars, Co private-use glyphs
@@ -28,25 +36,139 @@ FRACTION_SLASH = "⁄"
 
 
 class ParserService:
+    """Text extraction for PDF, Word (.docx) and plain text / Markdown.
+
+    Every format returns a list of pages:
+
+        {"page_number": printed page (or None), "page_index": 1-based
+         physical page (or None), "text": cleaned text}
+
+    plus warnings collected in self.warnings (for example scanned pages
+    that could not be OCR'd), which ingestion stores on the document.
+    """
+
+    def __init__(self):
+
+        self.warnings: list[str] = []
+
+    def extract(self, file_path: str) -> list[dict]:
+
+        self.warnings = []
+        extension = Path(file_path).suffix.lower()
+
+        if extension == ".pdf":
+            return self.extract_pages(file_path)
+
+        if extension == ".docx":
+            return self._extract_docx(file_path)
+
+        if extension in {".txt", ".md"}:
+            return self._extract_text_file(file_path)
+
+        raise ValueError(
+            f"Unsupported file type '{extension}'. Upload PDF, Word (.docx), TXT or Markdown."
+        )
+
+    # ------------------------------------------------------------------ PDF
 
     def extract_pages(self, file_path: str) -> list[dict]:
 
         document = fitz.open(file_path)
 
         pages = []
+        scanned_without_ocr = 0
+        ocr_pages = 0
 
-        for position, page in enumerate(document, start=1):
+        try:
+            for position, page in enumerate(document, start=1):
 
-            pages.append(
-                {
-                    "page_number": self._page_number(page, position),
-                    "text": self._clean_text(page.get_text()),
-                }
+                text = self._page_text(page)
+
+                # Little or no text layer but images present: a scan.
+                if len(text.strip()) < settings.OCR_MIN_TEXT_CHARS and page.get_images():
+
+                    ocr_text = self._ocr_page(page) if settings.OCR_ENABLED else None
+
+                    if ocr_text is None:
+                        scanned_without_ocr += 1
+                    else:
+                        ocr_pages += 1
+                        text = ocr_text
+
+                pages.append(
+                    {
+                        "page_number": self._page_number(page, position),
+                        "page_index": position,
+                        "text": self._clean_text(text),
+                    }
+                )
+
+        finally:
+            document.close()
+
+        if ocr_pages:
+            self.warnings.append(f"{ocr_pages} scanned page(s) were read with OCR; check quotes from them.")
+
+        if scanned_without_ocr:
+            self.warnings.append(
+                f"{scanned_without_ocr} page(s) look scanned and have no text. Install Tesseract OCR "
+                "and re-index this document to make them searchable."
             )
 
-        document.close()
-
         return pages
+
+    def _page_text(self, page) -> str:
+        """Plain text in reading order, with tables rendered as Markdown so
+        rows and columns stay together instead of dissolving into a word
+        soup. Pages without tables use PyMuPDF's plain extraction
+        unchanged (the heading detection is tuned on it)."""
+
+        if not settings.EXTRACT_TABLES:
+            return page.get_text()
+
+        try:
+            tables = [t for t in page.find_tables().tables if t.row_count >= 2 and t.col_count >= 2]
+
+        except Exception:
+            tables = []
+
+        if not tables:
+            return page.get_text()
+
+        boxes = [fitz.Rect(table.bbox) for table in tables]
+        items = []
+
+        for x0, y0, x1, y1, text, *_ in page.get_text("blocks"):
+
+            centre = fitz.Point((x0 + x1) / 2, (y0 + y1) / 2)
+
+            if not any(centre in box for box in boxes):
+                items.append((y0, x0, text.rstrip()))
+
+        for table, box in zip(tables, boxes):
+
+            try:
+                markdown = table.to_markdown(clean=True)
+            except Exception:
+                continue
+
+            items.append((box.y0, box.x0, "\n" + markdown.strip() + "\n"))
+
+        items.sort(key=lambda item: (round(item[0]), item[1]))
+
+        return "\n".join(text for _, _, text in items)
+
+    def _ocr_page(self, page) -> str | None:
+        """OCR one page with Tesseract through PyMuPDF. None when Tesseract
+        is not installed (logged once per document)."""
+
+        try:
+            textpage = page.get_textpage_ocr(language=settings.OCR_LANGUAGE, dpi=300, full=True)
+            return page.get_text(textpage=textpage)
+
+        except Exception as error:
+            logger.info("OCR unavailable for page %s: %s", page.number + 1, error)
+            return None
 
     def _page_number(self, page, position: int) -> int:
         """The number printed on the page, falling back to its position.
@@ -98,3 +220,65 @@ class ParserService:
                 and unicodedata.category(character) not in JUNK_CATEGORIES
             )
         )
+
+    # ----------------------------------------------------------------- Word
+
+    def _extract_docx(self, file_path: str) -> list[dict]:
+        """Paragraphs and tables in document order. Word files carry no
+        fixed pages, so citations name the section only."""
+
+        import docx
+        from docx.table import Table
+        from docx.text.paragraph import Paragraph
+
+        document = docx.Document(file_path)
+        parts = []
+
+        for element in document.element.body.iterchildren():
+
+            tag = element.tag.rsplit("}", 1)[-1]
+
+            if tag == "p":
+                text = Paragraph(element, document).text.strip()
+
+                if text:
+                    parts.append(text)
+
+            elif tag == "tbl":
+                parts.append(self._docx_table_markdown(Table(element, document)))
+
+        text = "\n".join(parts)
+
+        return [{"page_number": None, "page_index": None, "text": self._clean_text(text)}]
+
+    @staticmethod
+    def _docx_table_markdown(table) -> str:
+
+        rows = []
+
+        for row in table.rows:
+            cells = [" ".join(cell.text.split()).replace("|", "/") for cell in row.cells]
+            rows.append("| " + " | ".join(cells) + " |")
+
+        if len(rows) > 1:
+            width = rows[0].count("|") - 1
+            rows.insert(1, "|" + "---|" * width)
+
+        return "\n" + "\n".join(rows) + "\n"
+
+    # ---------------------------------------------------------- Plain text
+
+    def _extract_text_file(self, file_path: str) -> list[dict]:
+
+        raw = Path(file_path).read_bytes()
+
+        for encoding in ("utf-8-sig", "cp1252", "latin-1"):
+
+            try:
+                text = raw.decode(encoding)
+                break
+
+            except UnicodeDecodeError:
+                continue
+
+        return [{"page_number": None, "page_index": None, "text": self._clean_text(text)}]
