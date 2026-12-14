@@ -1,4 +1,4 @@
-import { Loader2, LockKeyhole } from "lucide-react";
+import { Loader2, ShieldCheck } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 
@@ -71,8 +71,9 @@ export default function AuthGate({ children }: { children: ReactNode }) {
 
   if (state.kind === "checking") {
     return (
-      <div aria-busy="true" aria-label="Loading" className="auth-screen is-loading" role="status">
-        <img alt="" className="auth-loading-mark" src="/ipu-logo.png" />
+      <div aria-busy="true" aria-label="Loading" className="boot" role="status">
+        <img alt="" className="boot-mark" src="/ipu-logo.png" />
+        <span aria-hidden="true" className="boot-bar" />
       </div>
     );
   }
@@ -114,24 +115,22 @@ function SignInForm({ onSignedIn }: SignInFormProps) {
   }
 
   return (
-    <div className="auth-screen">
-      <div className="auth-card">
-        <section className="auth-intro">
-          <img alt="Guru Gobind Singh Indraprastha University" className="auth-logo" src="/ipu-logo.png" />
-          <h1>KnowledgeHub AI</h1>
-          <p>
-            Search the university&apos;s rule books and get answers that quote the provision, with its section and page.
-          </p>
-          <blockquote>
-            Every quote in an answer is checked word for word against the documents before you see it.
-          </blockquote>
-        </section>
+    <div className="auth">
+      <main className="auth-side">
+        <div className="auth-brand">
+          <img alt="" src="/ipu-logo.png" />
+          <span>
+            <strong>Knowledge Hub</strong>
+            <span>IPU Agent</span>
+          </span>
+        </div>
 
         <form className="auth-form" onSubmit={(event) => void handleSubmit(event)}>
-          <h2>Sign in</h2>
+          <h1>Sign in</h1>
+          <p className="auth-sub">Use the account the administrator made for you.</p>
 
-          <label>
-            Username
+          <label className="field">
+            <span>Username</span>
             <input
               autoComplete="username"
               autoFocus
@@ -141,8 +140,8 @@ function SignInForm({ onSignedIn }: SignInFormProps) {
             />
           </label>
 
-          <label>
-            Password
+          <label className="field">
+            <span>Password</span>
             <input
               autoComplete="current-password"
               required
@@ -158,14 +157,41 @@ function SignInForm({ onSignedIn }: SignInFormProps) {
             </p>
           ) : null}
 
-          <button className="btn primary block" disabled={busy || !username.trim() || !password} type="submit">
-            {busy ? <Loader2 className="spin" size={16} /> : <LockKeyhole aria-hidden="true" size={16} />}
+          <button className="btn primary block large" disabled={busy || !username.trim() || !password} type="submit">
+            {busy ? <Loader2 aria-hidden="true" className="spin" size={16} /> : null}
             Sign in
           </button>
 
-          <small>Accounts are made by the administrator. Ask them if you need one.</small>
+          <p className="auth-note">No account? Ask the administrator to make one for you.</p>
         </form>
-      </div>
+
+        <p className="auth-foot">Guru Gobind Singh Indraprastha University</p>
+      </main>
+
+      <aside aria-hidden="true" className="auth-show">
+        <div className="auth-show-inner">
+          <p className="auth-show-lede">
+            Ask about the rules in plain words. Every answer quotes the provision it rests on.
+          </p>
+
+          <div className="demo">
+            <p className="demo-label">Example</p>
+            <p className="demo-q">What attendance is needed to sit the end-term exam?</p>
+            <div className="demo-a">
+              <p>A student needs at least 75% attendance in each course to appear in the end-term examination.</p>
+              <blockquote>
+                &ldquo;A student shall be required to have a minimum of 75% attendance in each course to be eligible
+                to appear in the end-term examination.&rdquo;
+              </blockquote>
+              <p className="demo-cite">Ordinance 11, Attendance, p. 12</p>
+              <p className="demo-check">
+                <ShieldCheck size={14} />
+                1 of 1 quote found word for word in the documents
+              </p>
+            </div>
+          </div>
+        </div>
+      </aside>
     </div>
   );
 }

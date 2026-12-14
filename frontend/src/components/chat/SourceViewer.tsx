@@ -70,41 +70,35 @@ export default function SourceViewer({ source, onClose }: SourceViewerProps) {
         : [];
 
   return (
-    <div className="scrim is-right" role="presentation" onClick={onClose}>
-      <aside
-        aria-label="Source"
-        aria-modal="true"
-        className="viewer"
-        role="dialog"
-        onClick={(event) => event.stopPropagation()}
-      >
+    <>
+      <div aria-hidden="true" className="viewer-scrim" onClick={onClose} />
+      <aside aria-label="Source" className="viewer" role="dialog">
         <header className="viewer-head">
-          <div className="viewer-title">
-            <p className="viewer-file">
-              <FileText aria-hidden="true" size={14} />
-              <span>{source.filename}</span>
-              {pages ? <span className="viewer-pages">{pages}</span> : null}
-            </p>
-            <h2>{source.section_title || "Untitled passage"}</h2>
-          </div>
-
+          <p className="viewer-file">
+            <FileText aria-hidden="true" size={14} />
+            <span className="viewer-filename">{source.filename}</span>
+            {pages ? <span className="viewer-pages">{pages}</span> : null}
+          </p>
           <div className="viewer-actions">
             <a
-              className="btn ghost small"
+              aria-label="Open file"
+              className="icon-btn"
               href={documentFileUrl(source.document_id, pdf ? source.page_index : null)}
               rel="noreferrer"
               target="_blank"
+              title="Open the file in a new tab"
             >
-              <ExternalLink aria-hidden="true" size={14} />
-              Open file
+              <ExternalLink size={16} />
             </a>
-            <button aria-label="Close" autoFocus className="icon-btn" type="button" onClick={onClose}>
+            <button aria-label="Close" autoFocus className="icon-btn" title="Close (Esc)" type="button" onClick={onClose}>
               <X size={18} />
             </button>
           </div>
         </header>
 
         <div className="viewer-scroll">
+          <h2 className="viewer-title">{source.section_title || "Untitled passage"}</h2>
+
           <section aria-label="Passage" className="viewer-text">
             {failed && chunks.length === 0 ? <p className="viewer-muted">The passage could not be loaded.</p> : null}
             {loaded?.key !== sourceKey && !failed ? <p className="viewer-muted">Loading the text around it...</p> : null}
@@ -112,11 +106,9 @@ export default function SourceViewer({ source, onClose }: SourceViewerProps) {
               const cited = chunk.chunk_index === source.chunk_index;
               return (
                 <div className={`viewer-passage ${cited ? "is-cited" : "is-context"}`} key={chunk.chunk_index}>
-                  {cited ? (
-                    <span className="viewer-label">Cited passage</span>
-                  ) : (
-                    <span className="viewer-label">{chunk.chunk_index < source.chunk_index ? "Before" : "After"}</span>
-                  )}
+                  <span className="viewer-label">
+                    {cited ? "Cited passage" : chunk.chunk_index < source.chunk_index ? "Before" : "After"}
+                  </span>
                   {reflow(chunk.text).map((paragraph, index) => (
                     <p key={index}>{paragraph}</p>
                   ))}
@@ -142,6 +134,6 @@ export default function SourceViewer({ source, onClose }: SourceViewerProps) {
           ) : null}
         </div>
       </aside>
-    </div>
+    </>
   );
 }
