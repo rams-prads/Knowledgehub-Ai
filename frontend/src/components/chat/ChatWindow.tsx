@@ -238,7 +238,7 @@ export default function ChatWindow({
             );
           },
           onReset: (resetMessage) => {
-            // Gemini dropped the answer partway: clear it, the server is
+            // The model dropped the answer partway: clear it, the server is
             // writing it again from the start.
             streamedAny = false;
             setStage(`${resetMessage}...`);

@@ -45,6 +45,7 @@ Environment variables on the Vercel project:
 |---|---|
 | `DATABASE_URL` | Set by the Neon integration (Storage tab) |
 | `GEMINI_API_KEY` | Your key, marked Sensitive |
+| `GROQ_API_KEY` | Optional second model, used when Gemini is out of free quota; free key from console.groq.com, Sensitive |
 | `SECRET_KEY` | A random value of 48+ characters, Sensitive |
 | `ADMIN_PASSWORD` | The admin's password, Sensitive |
 | `AUTH_ENABLED` | `true` |

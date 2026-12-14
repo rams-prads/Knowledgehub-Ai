@@ -14,6 +14,7 @@ The streaming variant reports each stage as it happens so the UI can show
 
 import json
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from sqlalchemy.orm import Session
@@ -33,7 +34,7 @@ from app.services.verification_service import VerificationService
 
 logger = logging.getLogger(__name__)
 
-RESTART_MESSAGE = "Gemini stopped partway, so the answer is being written again"
+RESTART_MESSAGE = "The answer stopped partway, so it is being written again"
 
 NO_CONTEXT_ANSWER = "I couldn't find this in the indexed documents."
 
@@ -44,6 +45,8 @@ NOT_FOUND_HINT = (
 
 # Per-message cap on history sent to Gemini (long answers repeat context).
 HISTORY_CHARS = 3000
+# Allowance for one extract's [Document | Section | Page] header line.
+EXTRACT_HEADER_CHARS = 200
 
 
 def sse_event(event: str, data: dict) -> str:
@@ -113,6 +116,9 @@ class Prepared:
     prompt: str | None = None
     # Set when no LLM call is needed (not found).
     fixed_answer: str | None = None
+    # Builds the prompt again within a character budget, keeping the most
+    # relevant extracts (used for models with a small token allowance).
+    compact: Callable[[int], str] | None = None
 
     @property
     def hits(self) -> list[Hit]:
@@ -219,8 +225,39 @@ class ChatService:
         prepared.prompt = self.prompt_builder.user_prompt(
             request.query, context, prepared.plan.standalone
         )
+        prepared.compact = self._compactor(request, prepared)
 
         return prepared
+
+    def _compactor(self, request: ChatRequest, prepared: Prepared) -> Callable[[int], str]:
+        """A function that rebuilds the user prompt in at most max_chars,
+        keeping the highest-ranked extracts (hits are in relevance order)."""
+
+        hits = prepared.hits
+
+        def compact(max_chars: int) -> str:
+
+            frame = len(self.prompt_builder.user_prompt(request.query, "", prepared.plan.standalone))
+            room = max(0, max_chars - frame)
+            chosen = []
+            used = 0
+
+            for hit in hits:
+
+                # The extract text plus its [Document | Section | Page] header.
+                size = len(hit.chunk.text) + EXTRACT_HEADER_CHARS
+
+                if used + size > room:
+                    continue
+
+                chosen.append(hit)
+                used += size
+
+            context = self.context_builder.build_context(chosen, max_characters=room) if chosen else ""
+
+            return self.prompt_builder.user_prompt(request.query, context, prepared.plan.standalone)
+
+        return compact
 
     def prepare(self, request: ChatRequest, db: Session, user_id: str | None = None) -> Prepared:
 
@@ -252,7 +289,8 @@ class ChatService:
             answer = prepared.fixed_answer
         else:
             answer = self.llm.generate_answer(
-                prepared.prompt, system=prepared.system, history=prepared.history
+                prepared.prompt, system=prepared.system, history=prepared.history,
+                compact=prepared.compact,
             )
 
         payload = self._final_payload(prepared, answer)
@@ -316,12 +354,13 @@ class ChatService:
                     pieces = []
 
                     for piece in self.llm.generate_answer_stream(
-                        prepared.prompt, system=prepared.system, history=prepared.history
+                        prepared.prompt, system=prepared.system, history=prepared.history,
+                        compact=prepared.compact,
                     ):
                         if piece is RESTART:
-                            # Gemini dropped the answer partway and is
-                            # writing it again: the reader drops the text
-                            # shown so far.
+                            # The model dropped the answer partway (or the
+                            # next model took over) and it is being written
+                            # again: the reader drops the text shown so far.
                             pieces.clear()
                             yield sse_event("reset", {"message": RESTART_MESSAGE})
                             yield sse_event("status", {"stage": "writing", "message": RESTART_MESSAGE})

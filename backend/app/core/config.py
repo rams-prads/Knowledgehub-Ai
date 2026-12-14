@@ -31,6 +31,22 @@ class Settings(BaseSettings):
     # message instead of a request that is cut off.
     LLM_DEADLINE_SECONDS: int = 0
 
+    # Groq, the second model. Answers go to GEMINI_MODEL first, then to
+    # Groq when Gemini is out of free quota or overloaded, then to
+    # GEMINI_FALLBACK_MODELS last. Empty key = Groq is skipped.
+    GROQ_API_KEY: str = ""
+    GROQ_MODEL: str = "openai/gpt-oss-120b"
+    GROQ_BASE_URL: str = "https://api.groq.com/openai/v1"
+    # Groq's free tier caps tokens per minute (8K on openai/gpt-oss-120b),
+    # counting the prompt and the answer together. The prompt is trimmed to
+    # GROQ_MAX_INPUT_TOKENS, dropping the least relevant extracts first.
+    GROQ_MAX_INPUT_TOKENS: int = 5000
+    GROQ_MAX_COMPLETION_TOKENS: int = 1800
+    # gpt-oss models take low, medium or high; low keeps the hidden
+    # reasoning short so more of the token budget goes to the answer.
+    GROQ_REASONING_EFFORT: str = "low"
+    GROQ_TIMEOUT_SECONDS: int = 60
+
     # ---------------------------------------------------------- Embeddings
     # How the embedding model and the reranker run on the CPU:
     #   onnx  - ONNX Runtime through fastembed (default). Small install,

@@ -169,11 +169,11 @@ class GeminiProvider:
 
         return config.model_copy(update={"http_options": types.HttpOptions(timeout=remaining * 1000)})
 
-    def _with_fallback(self, models: list[str], call):
+    def _with_fallback(self, models: list[str], call, deadline: float | None = None):
         """Run call(model) across the fallback chain with retries."""
 
         last_error = None
-        deadline = self._deadline()
+        deadline = deadline if deadline is not None else self._deadline()
 
         for model in models:
 
@@ -217,6 +217,7 @@ class GeminiProvider:
         system: str | None = None,
         history: list[ChatTurn] | None = None,
         models: list[str] | None = None,
+        deadline: float | None = None,
     ) -> str:
 
         contents = self._contents(prompt, history)
@@ -228,7 +229,7 @@ class GeminiProvider:
             )
             return response.text or ""
 
-        return self._with_fallback(models or settings.gemini_models, call)
+        return self._with_fallback(models or settings.gemini_models, call, deadline)
 
     def generate_json(
         self,
@@ -258,6 +259,7 @@ class GeminiProvider:
         system: str | None = None,
         history: list[ChatTurn] | None = None,
         models: list[str] | None = None,
+        deadline: float | None = None,
     ):
         """Yield text pieces.
 
@@ -268,12 +270,12 @@ class GeminiProvider:
         drops the half-written text instead of repeating it, and the answer
         is written again from the start. That happens at most
         LLM_STREAM_RESTARTS times per question, and never past the
-        LLM_DEADLINE_SECONDS budget."""
+        LLM_DEADLINE_SECONDS budget (or the deadline passed in)."""
 
         contents = self._contents(prompt, history)
         config = self._config(system)
         last_error = None
-        deadline = self._deadline()
+        deadline = deadline if deadline is not None else self._deadline()
         restarts = 0
 
         for model in models or settings.gemini_models:
