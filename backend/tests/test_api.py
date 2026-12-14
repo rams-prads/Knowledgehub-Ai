@@ -456,3 +456,45 @@ def test_long_book_is_indexed_over_several_requests(client, tmp_path, monkeypatc
     assert state["chunk_count"] == first["chunk_count"]
     assert state["indexed_count"] == state["chunk_count"]
     assert client.post("/api/search", json={"query": "rule number 5"}).json()
+
+
+def test_a_restart_does_not_fail_a_book_that_is_half_indexed(client, tmp_path, monkeypatch):
+    """A new serverless instance starting up must leave a half-indexed
+    book alone, because the library page resumes it with /continue."""
+
+    from datetime import datetime, timedelta
+
+    import main
+    from app.core.config import settings
+    from app.database.database import SessionLocal
+    from app.models.document import Document
+
+    monkeypatch.setattr(settings, "PROCESS_INLINE", True)
+    monkeypatch.setattr(settings, "INDEX_TIME_BUDGET_SECONDS", 0)
+    monkeypatch.setattr(settings, "EMBED_BATCH_SIZE", 2)
+
+    book = tmp_path / "book.txt"
+    book.write_text("\n\n".join(
+        f"Section {n}. Rule {n}\nThe rule number {n} applies to every student in every term."
+        for n in range(1, 8)
+    ))
+    first = upload(client, book, content_type="text/plain")
+    assert first["status"] == "processing"
+
+    db = SessionLocal()
+    try:
+        document = db.get(Document, first["id"])
+        document.uploaded_at = datetime.utcnow() - timedelta(hours=1)
+        db.commit()
+
+        assert main.mark_stuck_documents(db) == 0
+        db.refresh(document)
+        assert document.status == "processing"
+    finally:
+        db.close()
+
+    for _ in range(20):
+        state = client.post(f"/api/documents/{first['id']}/continue").json()
+        if state["status"] == "ready":
+            break
+    assert state["status"] == "ready"
