@@ -170,12 +170,12 @@ function SignInForm({ onSignedIn }: SignInFormProps) {
 
       <aside aria-label="About the campus" className="auth-show">
         <img
-          alt="Gate 1 of the Guru Gobind Singh Indraprastha University East Delhi Campus"
+          alt="Main academic building of the Guru Gobind Singh Indraprastha University East Delhi Campus"
           className="auth-photo"
           decoding="async"
           sizes="(max-width: 980px) 100vw, 55vw"
-          src="/east-delhi-campus.webp"
-          srcSet="/east-delhi-campus-900.webp 900w, /east-delhi-campus.webp 1267w"
+          src="/east-delhi-campus-building.webp"
+          srcSet="/east-delhi-campus-building-900.webp 900w, /east-delhi-campus-building.webp 1090w"
         />
         <div className="auth-show-inner">
           <p className="auth-campus">East Delhi Campus, Surajmal Vihar</p>
@@ -185,11 +185,11 @@ function SignInForm({ onSignedIn }: SignInFormProps) {
         <p className="auth-credit">
           Photo:{" "}
           <a
-            href="https://commons.wikimedia.org/wiki/File:GURU_GOBIND_SINGH_INDRAPRASTHA_UNIVERSITY.jpg"
+            href="https://www.shiksha.com/college/guru-gobind-singh-indraprastha-university-east-delhi-campus-surajmal-vihar-153415/gallery"
             rel="noreferrer"
             target="_blank"
           >
-            Raunakhgnis, Wikimedia Commons (CC0)
+            Shiksha.com
           </a>
         </p>
       </aside>

@@ -2840,11 +2840,11 @@
   width: 100%;
   height: 100%;
   object-fit: cover;
-  object-position: 42% 30%;
+  object-position: 38% 40%;
   animation: settle 1200ms var(--ease-out) both;
 }
 
-/* Navy wash: light at the top so the gate reads, deep at the foot for the type. */
+/* Navy wash: light at the top so the building reads, deep at the foot for the type. */
 .auth-show::after {
   content: "";
   position: absolute;
@@ -3019,7 +3019,7 @@
   }
 
   .auth-photo {
-    object-position: 45% 28%;
+    object-position: 40% 38%;
   }
 
   .auth-campus {
