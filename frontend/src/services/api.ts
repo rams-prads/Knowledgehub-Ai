@@ -1,12 +1,41 @@
 import axios from "axios";
 
-import type { ChatResponse, DocumentRecord, SourceRecord } from "../types/api";
+import type {
+  ChatMode,
+  ChatResponse,
+  ChunkRecord,
+  Confidence,
+  ConversationDetail,
+  ConversationSummary,
+  DocumentRecord,
+  OutlineEntry,
+  QueryInfo,
+  SavedIds,
+  ServerInfo,
+  SourceRecord,
+  Verification,
+} from "../types/api";
 
-const baseURL = import.meta.env.VITE_API_BASE_URL || "/api";
+export const baseURL = import.meta.env.VITE_API_BASE_URL || "/api";
 
 const api = axios.create({
   baseURL,
+  withCredentials: true,
 });
+
+/** The server's own explanation for a failed request, when it sent one. */
+export function errorMessage(error: unknown, fallback: string): string {
+  if (axios.isAxiosError(error)) {
+    const detail = (error.response?.data as { detail?: unknown } | undefined)?.detail;
+    if (typeof detail === "string") {
+      return detail;
+    }
+  }
+
+  return error instanceof Error ? error.message : fallback;
+}
+
+// ------------------------------------------------------------------ documents
 
 export async function uploadDocuments(files: File[]): Promise<DocumentRecord[]> {
   const formData = new FormData();
@@ -28,61 +57,110 @@ export async function getDocuments(): Promise<DocumentRecord[]> {
   return response.data;
 }
 
-export interface ChatScopeOptions {
+export async function renameDocument(id: string, name: string): Promise<DocumentRecord> {
+  const response = await api.patch<DocumentRecord>(`/documents/${id}`, {
+    original_filename: name,
+  });
+  return response.data;
+}
+
+export async function reindexDocument(id: string): Promise<DocumentRecord> {
+  const response = await api.post<DocumentRecord>(`/documents/${id}/reindex`);
+  return response.data;
+}
+
+export async function deleteDocument(id: string): Promise<void> {
+  await api.delete(`/documents/${id}`);
+}
+
+export async function getOutline(id: string): Promise<OutlineEntry[]> {
+  const response = await api.get<OutlineEntry[]>(`/documents/${id}/outline`);
+  return response.data;
+}
+
+export async function getChunks(id: string, start: number, limit: number): Promise<ChunkRecord[]> {
+  const response = await api.get<ChunkRecord[]>(`/documents/${id}/chunks`, {
+    params: { start: Math.max(start, 0), limit },
+  });
+  return response.data;
+}
+
+/** The original file, opened at a physical page when it is a PDF. */
+export function documentFileUrl(id: string, page?: number | null): string {
+  const url = `${baseURL}/documents/${id}/file`;
+  return page ? `${url}#page=${page}` : url;
+}
+
+// ----------------------------------------------------------------------- chat
+
+export interface ChatOptions {
   documentId?: string;
   documentIds?: string[];
+  mode?: ChatMode;
+  conversationId?: string | null;
+}
+
+function chatBody(query: string, options: ChatOptions) {
+  return {
+    query,
+    document_id: options.documentId ?? null,
+    document_ids: options.documentIds ?? null,
+    mode: options.mode ?? "answer",
+    conversation_id: options.conversationId ?? null,
+  };
 }
 
 export async function sendChatMessage(
   query: string,
-  scope: ChatScopeOptions = {},
+  options: ChatOptions = {},
 ): Promise<ChatResponse> {
-  const response = await api.post<ChatResponse>("/chat", {
-    query,
-    top_k: 5,
-    document_id: scope.documentId ?? null,
-    document_ids: scope.documentIds ?? null,
-  });
-
+  const response = await api.post<ChatResponse>("/chat", chatBody(query, options));
   return response.data;
 }
 
-export interface ChatStreamHandlers {
-  onSources: (sources: SourceRecord[]) => void;
-  onDelta: (text: string) => void;
+export interface StreamStatus {
+  stage: "understanding" | "searching" | "writing" | string;
+  message: string;
 }
 
-interface StreamFramePayload {
-  sources?: SourceRecord[];
-  text?: string;
-  message?: string;
+export interface ChatStreamHandlers {
+  onStatus?: (status: StreamStatus) => void;
+  onQuery?: (query: QueryInfo) => void;
+  onSources: (sources: SourceRecord[], confidence?: Confidence) => void;
+  onDelta: (text: string) => void;
+  onVerification?: (verification: Verification) => void;
+  onDone?: (saved: SavedIds) => void;
 }
 
 /**
  * Streams a chat answer over SSE (`POST /chat/stream`).
  *
- * Resolves when the server sends the `done` event (or the stream ends);
- * rejects on HTTP failure or a server-sent `error` event. axios cannot
- * stream in the browser, so this uses fetch + ReadableStream.
+ * Resolves when the stream ends; rejects on HTTP failure or a server-sent
+ * `error` event. axios cannot stream in the browser, so this uses
+ * fetch + ReadableStream.
  */
 export async function streamChatMessage(
   query: string,
-  scope: ChatScopeOptions,
+  options: ChatOptions,
   handlers: ChatStreamHandlers,
+  signal?: AbortSignal,
 ): Promise<void> {
   const response = await fetch(`${baseURL}/chat/stream`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      query,
-      top_k: 5,
-      document_id: scope.documentId ?? null,
-      document_ids: scope.documentIds ?? null,
-    }),
+    credentials: "include",
+    body: JSON.stringify(chatBody(query, options)),
+    signal,
   });
 
   if (!response.ok || !response.body) {
-    throw new Error(`The chat stream request failed (${response.status}).`);
+    let detail = "";
+    try {
+      detail = ((await response.json()) as { detail?: string }).detail ?? "";
+    } catch {
+      // Not JSON.
+    }
+    throw new Error(detail || `The chat request failed (${response.status}).`);
   }
 
   const reader = response.body.getReader();
@@ -106,19 +184,38 @@ export async function streamChatMessage(
       return;
     }
 
-    let payload: StreamFramePayload;
+    let payload: Record<string, unknown>;
     try {
-      payload = JSON.parse(dataLines.join("\n")) as StreamFramePayload;
+      payload = JSON.parse(dataLines.join("\n")) as Record<string, unknown>;
     } catch {
       return;
     }
 
-    if (event === "sources") {
-      handlers.onSources(payload.sources ?? []);
-    } else if (event === "delta") {
-      handlers.onDelta(payload.text ?? "");
-    } else if (event === "error") {
-      streamError = payload.message ?? "The answer stream failed.";
+    switch (event) {
+      case "status":
+        handlers.onStatus?.(payload as unknown as StreamStatus);
+        break;
+      case "query":
+        handlers.onQuery?.(payload as unknown as QueryInfo);
+        break;
+      case "sources":
+        handlers.onSources(
+          (payload.sources as SourceRecord[] | undefined) ?? [],
+          payload.confidence as Confidence | undefined,
+        );
+        break;
+      case "delta":
+        handlers.onDelta((payload.text as string | undefined) ?? "");
+        break;
+      case "verification":
+        handlers.onVerification?.(payload as unknown as Verification);
+        break;
+      case "done":
+        handlers.onDone?.(payload as SavedIds);
+        break;
+      case "error":
+        streamError = (payload.message as string | undefined) ?? "The answer stream failed.";
+        break;
     }
   };
 
@@ -138,10 +235,51 @@ export async function streamChatMessage(
     }
   }
 
+  if (buffer.trim()) {
+    processFrame(buffer);
+  }
+
   if (streamError) {
     throw new Error(streamError);
   }
 }
+
+// -------------------------------------------------------------- conversations
+
+export async function getConversations(search?: string): Promise<ConversationSummary[]> {
+  const response = await api.get<ConversationSummary[]>("/conversations", {
+    params: search ? { q: search } : undefined,
+  });
+  return response.data;
+}
+
+export async function getConversation(id: string): Promise<ConversationDetail> {
+  const response = await api.get<ConversationDetail>(`/conversations/${id}`);
+  return response.data;
+}
+
+export async function renameConversation(id: string, title: string): Promise<ConversationSummary> {
+  const response = await api.patch<ConversationSummary>(`/conversations/${id}`, { title });
+  return response.data;
+}
+
+export async function deleteConversation(id: string): Promise<void> {
+  await api.delete(`/conversations/${id}`);
+}
+
+export function conversationExportUrl(id: string, format: "md" | "docx"): string {
+  return `${baseURL}/conversations/${id}/export?format=${format}`;
+}
+
+export async function sendFeedback(
+  messageId: string,
+  rating: -1 | 0 | 1,
+  comment?: string,
+): Promise<void> {
+  await api.post(`/messages/${messageId}/feedback`, { rating, comment: comment ?? null });
+}
+
+// --------------------------------------------------------------------- server
 
 export async function getHealth(): Promise<"healthy" | "offline"> {
   try {
@@ -149,5 +287,14 @@ export async function getHealth(): Promise<"healthy" | "offline"> {
     return response.data.status === "healthy" ? "healthy" : "offline";
   } catch {
     return "offline";
+  }
+}
+
+export async function getInfo(): Promise<ServerInfo | null> {
+  try {
+    const response = await api.get<ServerInfo>("/info");
+    return response.data;
+  } catch {
+    return null;
   }
 }

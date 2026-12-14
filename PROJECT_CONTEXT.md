@@ -97,6 +97,36 @@ question + history
   gate, so the vector floor only trims obvious noise. A `.env` that still sets
   0.52 keeps working.
 
+### Phase 3: chat history, dispute mode, sources, feedback, documents
+
+- **Saved conversations**: tables `conversations` and `messages` (migration
+  `d4f8a1c93e27`). `/chat` and `/chat/stream` save every exchange (unless
+  `save: false`, which the evaluation harness sends) and return
+  `conversation_id` and `message_id` (in the `done` event when streaming).
+  Sending `conversation_id` without `history` makes the server use the saved
+  turns as conversation memory. Answers keep their sources, quote check,
+  query rewrite and confidence.
+- **API**: `GET /conversations?q=` (search titles and messages),
+  `GET/PATCH/DELETE /conversations/{id}`, `GET /conversations/{id}/export?format=md|docx`,
+  `POST /messages/{id}/feedback` (rating 1, -1 or 0 to clear, optional
+  comment), `GET /feedback` (counts plus recent "not helpful" answers, the best
+  source of new evaluation questions). `conversations.user_id` is NULL until
+  login (phase 4) fills it; `app/api/deps.current_user_id` is the hook.
+- **Frontend**: chat history in the sidebar (drawer on phones) with search,
+  rename and delete; New chat; Answer / Dispute analysis toggle; live stage
+  text while searching; source pills open a viewer with the cited passage, the
+  text around it and the original PDF page (`#page=` physical page); a badge
+  showing how many quotes were found word for word, expandable per quote;
+  thumbs up/down with an optional reason; copy; Word and Markdown export; Stop
+  button. Upload accepts PDF, Word, .txt and .md and reports duplicates; each
+  document card shows type, pages, sections, size and warnings, and can open
+  the file, show its contents (section list linking to pages), rename, index
+  again and delete (with confirmation). A banner appears when the server has
+  no Gemini key.
+- **Frontend tests**: `npm test` (vitest + Testing Library + jsdom), covering the
+  streaming parser, chat flow, source viewer, ratings, history list and
+  document actions.
+
 ## Architecture / pipeline (end to end) (before the upgrade)
 
 ```

@@ -25,6 +25,7 @@ from app.prompts.templates import SMALL_TALK_PROMPT
 from app.providers.gemini_provider import ChatTurn, LLMNotConfiguredError, LLMUnavailableError
 from app.schemas.search import ChatRequest
 from app.services.context_builder_service import ContextBuilderService
+from app.services.conversation_service import ConversationService
 from app.services.llm_service import LLMService
 from app.services.query_service import QueryPlan, QueryService
 from app.services.retrieval_service import Hit, RetrievalResult, RetrievalService
@@ -145,23 +146,42 @@ class ChatService:
         self.llm = LLMService()
         self.prompt_builder = PromptBuilder()
         self.verifier = VerificationService()
+        self.conversations = ConversationService()
 
     # ------------------------------------------------------------- stages
 
     @staticmethod
-    def history_turns(request: ChatRequest) -> list[ChatTurn]:
+    def history_turns(request: ChatRequest, saved: list[ChatTurn] | None = None) -> list[ChatTurn]:
+        """The turns sent with the request, or else the saved conversation's."""
+
+        source = (
+            [ChatTurn(m.role, m.content) for m in request.history]
+            if request.history
+            else saved or []
+        )
 
         turns = [
-            ChatTurn(m.role, m.content[:HISTORY_CHARS])
-            for m in request.history
-            if m.content.strip()
+            ChatTurn(t.role, t.content[:HISTORY_CHARS])
+            for t in source
+            if t.content.strip()
         ]
 
         return turns[-settings.HISTORY_MESSAGES:]
 
-    def understand(self, request: ChatRequest) -> Prepared:
+    def understand(
+        self,
+        request: ChatRequest,
+        db: Session | None = None,
+        user_id: str | None = None,
+    ) -> Prepared:
 
-        history = self.history_turns(request)
+        saved = (
+            self.conversations.history(db, request.conversation_id, user_id)
+            if db is not None and request.conversation_id and not request.history
+            else None
+        )
+
+        history = self.history_turns(request, saved)
         plan = self.query.plan(request.query, history)
 
         return Prepared(plan=plan, history=history)
@@ -200,15 +220,31 @@ class ChatService:
 
         return prepared
 
-    def prepare(self, request: ChatRequest, db: Session) -> Prepared:
+    def prepare(self, request: ChatRequest, db: Session, user_id: str | None = None) -> Prepared:
 
-        return self.search(self.understand(request), request, db)
+        return self.search(self.understand(request, db, user_id), request, db)
+
+    def save(self, db: Session, request: ChatRequest, answer: str, payload: dict, user_id: str | None = None) -> dict:
+        """Store the exchange in chat history when the request asks for it."""
+
+        if not request.save:
+            return {}
+
+        return self.conversations.save_exchange(
+            db,
+            question=request.query,
+            answer=answer,
+            payload=payload,
+            mode=request.mode,
+            conversation_id=request.conversation_id,
+            user_id=user_id,
+        )
 
     # ------------------------------------------------------------ blocking
 
-    def chat(self, request: ChatRequest, db: Session) -> dict:
+    def chat(self, request: ChatRequest, db: Session, user_id: str | None = None) -> dict:
 
-        prepared = self.prepare(request, db)
+        prepared = self.prepare(request, db, user_id)
 
         if prepared.fixed_answer is not None:
             answer = prepared.fixed_answer
@@ -217,7 +253,15 @@ class ChatService:
                 prepared.prompt, system=prepared.system, history=prepared.history
             )
 
-        return self._final_payload(prepared, answer)
+        payload = self._final_payload(prepared, answer)
+
+        try:
+            payload.update(self.save(db, request, answer, payload, user_id))
+        except Exception:
+            logger.exception("Saving the conversation failed")
+            db.rollback()
+
+        return payload
 
     def _final_payload(self, prepared: Prepared, answer: str) -> dict:
 
@@ -237,13 +281,12 @@ class ChatService:
 
     # ----------------------------------------------------------- streaming
 
-    def chat_stream(self, request: ChatRequest, on_complete=None):
+    def chat_stream(self, request: ChatRequest, user_id: str | None = None):
         """SSE generator. Opens its own DB session, because the request's
         session may be closed before a streaming response finishes.
 
         Events: status, query, sources, delta, verification, done, error.
-        on_complete(db, prepared, answer, payload) runs after the answer is
-        finished (used to save the conversation)."""
+        The done event carries the saved conversation and message ids."""
 
         def event_stream():
 
@@ -251,7 +294,7 @@ class ChatService:
 
             try:
                 yield sse_event("status", {"stage": "understanding", "message": "Understanding the question"})
-                prepared = self.understand(request)
+                prepared = self.understand(request, db, user_id)
                 yield sse_event("query", prepared.query_info())
 
                 if prepared.plan.needs_retrieval:
@@ -283,12 +326,11 @@ class ChatService:
 
                 done = {"finish_reason": "stop"}
 
-                if on_complete is not None:
-                    try:
-                        done.update(on_complete(db, prepared, answer, payload) or {})
-                    except Exception:
-                        logger.exception("Saving the conversation failed")
-                        db.rollback()
+                try:
+                    done.update(self.save(db, request, answer, payload, user_id))
+                except Exception:
+                    logger.exception("Saving the conversation failed")
+                    db.rollback()
 
                 yield sse_event("done", done)
 

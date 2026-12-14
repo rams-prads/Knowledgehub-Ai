@@ -140,6 +140,15 @@ export function useDocuments() {
     );
   }, []);
 
+  const replaceDocument = useCallback((document: DocumentRecord) => {
+    setDocuments((current) => current.map((item) => (item.id === document.id ? { ...item, ...document } : item)));
+  }, []);
+
+  const removeDocument = useCallback((id: string) => {
+    setDocuments((current) => current.filter((item) => item.id !== id));
+    setSessionDocumentIds((current) => current.filter((item) => item !== id));
+  }, []);
+
   // Intersected with the server list so a document deleted from the database
   // can never linger in the session scope.
   const sessionDocuments = useMemo(
@@ -147,5 +156,5 @@ export function useDocuments() {
     [documents, sessionDocumentIds],
   );
 
-  return { documents, sessionDocuments, refresh, addDocument };
+  return { documents, sessionDocuments, refresh, addDocument, replaceDocument, removeDocument };
 }

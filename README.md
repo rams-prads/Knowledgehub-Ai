@@ -181,6 +181,12 @@ set TEST_DATABASE_URL=postgresql://user:password@localhost:5432/knowledgehub_tes
 .venv\Scripts\python.exe -m pytest
 ```
 
+The frontend has its own tests, from `frontend\`:
+
+```
+npm test
+```
+
 To measure answer quality on your own documents, see `backend\eval\README.md`.
 
 ---

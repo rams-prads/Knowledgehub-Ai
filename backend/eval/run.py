@@ -272,6 +272,8 @@ def evaluate(args):
                     "query": question["question"],
                     "top_k": args.top_k,
                     "history": question.get("history", []),
+                    "mode": question.get("mode", "answer"),
+                    "save": False,
                 },
                 timeout=300,
                 token=token,

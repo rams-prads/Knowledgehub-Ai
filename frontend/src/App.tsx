@@ -3,21 +3,32 @@ import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 
 import ChatWindow from "./components/chat/ChatWindow";
+import ConversationList from "./components/chat/ConversationList";
 import LandingPage from "./components/landing/LandingPage";
 import UploadPanel from "./components/upload/UploadPanel";
+import { useConversations } from "./hooks/useConversations";
 import { useDocuments } from "./hooks/useDocuments";
-import { getHealth } from "./services/api";
-import type { DocumentRecord, RetrievalScope } from "./types/api";
+import { getHealth, getInfo } from "./services/api";
+import type { DocumentRecord, RetrievalScope, ServerInfo } from "./types/api";
 import "./App.css";
 
 type AppTab = "landing" | "upload" | "chat";
 type BackendStatus = "checking" | "healthy" | "offline";
 
 const scopeStorageKey = "knowledgehub.retrievalScope";
+const conversationStorageKey = "knowledgehub.conversationId";
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<AppTab>("landing");
-  const { documents, sessionDocuments, addDocument } = useDocuments();
+  const { documents, sessionDocuments, addDocument, replaceDocument, removeDocument } = useDocuments();
+  const history = useConversations();
+  const [info, setInfo] = useState<ServerInfo | null>(null);
+  const [conversationId, setConversationId] = useState<string | null>(() =>
+    window.localStorage.getItem(conversationStorageKey),
+  );
+  // Bumped to remount the chat when switching conversations.
+  const [chatKey, setChatKey] = useState(0);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [activeDocumentId, setActiveDocumentId] = useState<string | null>(null);
   const [backendStatus, setBackendStatus] = useState<BackendStatus>("checking");
   const [retrievalScope, setRetrievalScope] = useState<RetrievalScope>(() =>
@@ -29,6 +40,14 @@ export default function App() {
   }, [retrievalScope]);
 
   useEffect(() => {
+    if (conversationId) {
+      window.localStorage.setItem(conversationStorageKey, conversationId);
+    } else {
+      window.localStorage.removeItem(conversationStorageKey);
+    }
+  }, [conversationId]);
+
+  useEffect(() => {
     let isMounted = true;
 
     getHealth().then((status) => {
@@ -37,10 +56,43 @@ export default function App() {
       }
     });
 
+    getInfo().then((loaded) => {
+      if (isMounted) {
+        setInfo(loaded);
+      }
+    });
+
     return () => {
       isMounted = false;
     };
   }, []);
+
+  function openConversation(id: string | null) {
+    setConversationId(id);
+    setChatKey((value) => value + 1);
+    setHistoryOpen(false);
+    setActiveTab("chat");
+  }
+
+  async function deleteConversation(id: string) {
+    await history.remove(id);
+    if (id === conversationId) {
+      openConversation(null);
+    }
+  }
+
+  const conversationList = (
+    <ConversationList
+      activeId={conversationId}
+      conversations={history.conversations}
+      search={history.search}
+      onDelete={(id) => void deleteConversation(id)}
+      onNew={() => openConversation(null)}
+      onRename={(id, title) => void history.rename(id, title)}
+      onSearch={history.setSearch}
+      onSelect={(id) => openConversation(id)}
+    />
+  );
 
   function handleDocumentUploaded(document: DocumentRecord) {
     // Documents index in the background now — stay on the upload tab so
@@ -92,12 +144,9 @@ export default function App() {
           />
         </nav>
 
-        <div className="kh-sidebar-note">
-          <span className="kh-note-title">RAG pipeline</span>
-          <p>PDF parsing, embeddings, pgvector retrieval, and Gemini answers.</p>
-        </div>
+        {conversationList}
 
-        <div className="kh-status-card">
+        <div className="kh-status-card" title={info ? `Answers: ${info.answer_model}` : undefined}>
           <span>Backend</span>
           <strong className={`kh-status kh-status-${backendStatus}`}>
             {backendStatus}
@@ -144,6 +193,13 @@ export default function App() {
 
         {/* Keyed so the cross-fade replays on every tab change. The panels
             already remount on switch, so this costs no extra state. */}
+        {info && !info.llm_configured ? (
+          <div className="kh-banner">
+            No Gemini API key is set on the server, so answers cannot be written yet. Search
+            still works. Add GEMINI_API_KEY to backend/.env and restart.
+          </div>
+        ) : null}
+
         <section className="kh-workspace" key={activeTab}>
           {activeTab === "upload" ? (
             <UploadPanel
@@ -151,6 +207,8 @@ export default function App() {
               documents={documents}
               sessionDocuments={sessionDocuments}
               retrievalScope={retrievalScope}
+              onDocumentChanged={replaceDocument}
+              onDocumentDeleted={removeDocument}
               onDocumentUploaded={handleDocumentUploaded}
               onSelectDocument={setActiveDocumentId}
               onScopeChange={setRetrievalScope}
@@ -159,11 +217,33 @@ export default function App() {
             <ChatWindow
               activeDocumentId={activeDocumentId}
               documents={documents}
+              initialConversationId={conversationId}
+              key={chatKey}
               sessionDocuments={sessionDocuments}
               retrievalScope={retrievalScope}
+              onConversationSaved={(id) => {
+                setConversationId(id);
+                history.refresh();
+              }}
+              onNewChat={() => openConversation(null)}
+              onShowHistory={() => setHistoryOpen(true)}
             />
           )}
         </section>
+
+        {historyOpen ? (
+          <div className="viewer-backdrop history-backdrop" role="presentation" onClick={() => setHistoryOpen(false)}>
+            <div
+              aria-label="Chat history"
+              aria-modal="true"
+              className="history-drawer"
+              role="dialog"
+              onClick={(event) => event.stopPropagation()}
+            >
+              {conversationList}
+            </div>
+          </div>
+        ) : null}
       </main>
     </div>
   );
