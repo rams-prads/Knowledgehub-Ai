@@ -133,3 +133,21 @@ export interface ServerInfo {
   auth_enabled: boolean;
   max_upload_mb: number;
 }
+
+// ---------------------------------------------------------------- login
+
+export type UserRole = "admin" | "viewer";
+
+export interface UserRecord {
+  id: string;
+  username: string;
+  display_name: string | null;
+  role: UserRole;
+  created_at: string;
+  last_login_at: string | null;
+}
+
+export interface SessionInfo {
+  auth_enabled: boolean;
+  user: UserRecord | null;
+}

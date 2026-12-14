@@ -72,6 +72,9 @@ class Settings(BaseSettings):
     # ------------------------------------------------------------ Ingestion
     UPLOAD_DIR: str = "uploads"
     MAX_UPLOAD_MB: int = 100
+    # Also keep each uploaded file in Postgres. Turn on for hosts that wipe
+    # their disk on restart (the Docker image turns it on by default).
+    STORE_FILES_IN_DB: bool = False
     # OCR for scanned pages needs Tesseract installed (optional).
     OCR_ENABLED: bool = True
     OCR_LANGUAGE: str = "eng"

@@ -1,11 +1,11 @@
 import mimetypes
-from pathlib import Path
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from app.api.deps import require_admin
 from app.database.database import get_db
 from app.models.chunk import Chunk
 from app.models.document import Document
@@ -42,7 +42,7 @@ def with_chunk_counts(documents: list[Document], db: Session) -> list[Document]:
     return documents
 
 
-@router.post("/upload", response_model=list[DocumentResponse])
+@router.post("/upload", response_model=list[DocumentResponse], dependencies=[Depends(require_admin)])
 def upload_documents(
     background_tasks: BackgroundTasks,
     files: list[UploadFile] = File(...),
@@ -87,9 +87,9 @@ def get_document_file(document_id: str, db: Session = Depends(get_db)):
     can open it at a page (…/file#page=12)."""
 
     document = get_document_or_404(document_id, db)
-    path = Path(document.file_path)
+    path = document_service.local_file(document, db)
 
-    if not path.is_file():
+    if path is None:
         raise HTTPException(status_code=404, detail="The original file is missing from the server")
 
     media_type = mimetypes.guess_type(document.original_filename)[0] or "application/octet-stream"
@@ -155,7 +155,7 @@ def get_document_chunks(
     )
 
 
-@router.patch("/{document_id}", response_model=DocumentResponse)
+@router.patch("/{document_id}", response_model=DocumentResponse, dependencies=[Depends(require_admin)])
 def rename_document(document_id: str, body: DocumentRename, db: Session = Depends(get_db)):
 
     document = get_document_or_404(document_id, db)
@@ -166,7 +166,7 @@ def rename_document(document_id: str, body: DocumentRename, db: Session = Depend
     return with_chunk_counts([document], db)[0]
 
 
-@router.post("/{document_id}/reindex", response_model=DocumentResponse)
+@router.post("/{document_id}/reindex", response_model=DocumentResponse, dependencies=[Depends(require_admin)])
 def reindex_document(
     document_id: str,
     background_tasks: BackgroundTasks,
@@ -180,7 +180,7 @@ def reindex_document(
     if document.status == "processing":
         raise HTTPException(status_code=409, detail="This document is already being indexed")
 
-    if not Path(document.file_path).is_file():
+    if document_service.local_file(document, db) is None:
         raise HTTPException(status_code=410, detail="The original file is missing; upload it again")
 
     document_service.mark_for_reindex(document, db)
@@ -190,7 +190,7 @@ def reindex_document(
     return with_chunk_counts([document], db)[0]
 
 
-@router.delete("/{document_id}", status_code=204)
+@router.delete("/{document_id}", status_code=204, dependencies=[Depends(require_admin)])
 def delete_document(document_id: str, db: Session = Depends(get_db)):
 
     document = get_document_or_404(document_id, db)

@@ -1632,3 +1632,126 @@ button.danger {
 .kh-main > .kh-banner {
   margin: 16px 28px 0;
 }
+
+/* ------------------------------------------------------------- sign in */
+
+.auth-screen {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: var(--kh-bg);
+}
+
+.auth-card {
+  width: min(380px, 100%);
+  display: grid;
+  gap: 14px;
+  padding: 32px 28px;
+  border: 1px solid var(--kh-border);
+  border-radius: 16px;
+  background: var(--kh-surface);
+  box-shadow: 0 12px 40px rgba(15, 23, 42, 0.08);
+}
+
+.auth-card h1 {
+  margin: 0;
+  font-size: 1.35rem;
+}
+
+.auth-card p,
+.auth-card small {
+  margin: 0;
+  color: var(--kh-text-muted);
+}
+
+.auth-logo {
+  width: 56px;
+  height: 56px;
+  object-fit: contain;
+}
+
+.auth-card label {
+  display: grid;
+  gap: 6px;
+  font-size: 0.9rem;
+  font-weight: 500;
+}
+
+.auth-card input {
+  padding: 10px 12px;
+  border: 1px solid var(--kh-border);
+  border-radius: 10px;
+  font: inherit;
+}
+
+.auth-card button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 11px 14px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--kh-accent);
+  color: var(--kh-accent-contrast);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.auth-card button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.auth-problem {
+  color: #b42318 !important;
+  font-size: 0.9rem;
+}
+
+.kh-user-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--kh-border);
+  border-radius: var(--kh-radius-md);
+  font-size: 13px;
+}
+
+.kh-user-card div {
+  display: grid;
+  min-width: 0;
+}
+
+.kh-user-card strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kh-user-card span {
+  font-size: 0.8rem;
+  opacity: 0.75;
+}
+
+.kh-user-card button {
+  display: inline-grid;
+  place-items: center;
+  padding: 6px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.kh-user-card button:hover {
+  background: rgba(127, 127, 127, 0.15);
+}
+
+.drop-zone.is-readonly {
+  cursor: default;
+}

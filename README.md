@@ -27,6 +27,19 @@ prints `Application startup complete.`
 
 ---
 
+## Running it with Docker (any computer, or a free host)
+
+```
+copy .env.docker.example .env.docker     (then fill it in)
+docker compose up --build
+```
+
+Then open **http://localhost:8000**. This starts Postgres with pgvector and
+the app together, keeps the data in Docker volumes, and runs migrations on
+start. `docs\HOSTING.md` covers free online hosting, login and backups.
+
+---
+
 ## Setting up a new Windows machine
 
 ### 1. Install the prerequisites
@@ -130,10 +143,12 @@ handles this; if you launch uvicorn by hand, `cd backend` first.
 over outbound HTTPS to `generativelanguage.googleapis.com`. Uploading, indexing
 and `/search` all work offline; `/chat` does not.
 
-**There is no authentication.** `start.ps1` binds `127.0.0.1`, so the app is
-reachable only from the machine it runs on. Do not change that to `0.0.0.0`
-without adding some form of access control — anyone who could reach it would be
-able to upload documents and read everyone else's.
+**Login is off by default.** `start.ps1` binds `127.0.0.1`, so the app is
+reachable only from the machine it runs on. Before anyone else can reach it,
+set `AUTH_ENABLED=True` and a long random `SECRET_KEY` in `.env`, then create
+accounts with `python -m scripts.create_user dean --role admin`. Admins manage
+documents and users; viewers search, ask and keep their own chat history. See
+`docs\HOSTING.md`.
 
 **Don't add `--reload` or `--workers` to the start command.** Ingestion runs as
 in-process FastAPI `BackgroundTasks`. A reload restarts the process and kills
@@ -204,6 +219,7 @@ All run from `backend\` using `.venv\Scripts\python.exe`:
 | `-m scripts.reembed_all` | Re-embed every chunk with the current model |
 | `-m scripts.reembed_all --rebuild` | Resize the vector column, then re-embed (after changing to a model of another size) |
 | `-m eval.run` | Score answer quality against `eval/questions.jsonl` |
+| `-m scripts.create_user <name> --role admin` | Add a login (`--reset-password` to change one) |
 | `-m pytest` | Run the tests |
 
 API docs are at **http://localhost:8000/docs** while the app is running.

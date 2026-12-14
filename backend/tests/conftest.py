@@ -146,7 +146,7 @@ def migrated_database(database_url):
     engine = create_engine(database_url)
 
     with engine.begin() as connection:
-        connection.execute(text("DROP TABLE IF EXISTS messages, conversations, users, chunks, documents, alembic_version CASCADE"))
+        connection.execute(text("DROP TABLE IF EXISTS messages, conversations, users, document_files, chunks, documents, alembic_version CASCADE"))
 
     config = Config(str(BACKEND_ROOT / "alembic.ini"))
     config.set_main_option("script_location", str(BACKEND_ROOT / "alembic"))
@@ -187,7 +187,7 @@ def client(migrated_database, fake_models, tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "MIN_SIMILARITY", 0.0)
 
     with migrated_database.begin() as connection:
-        connection.execute(text("TRUNCATE TABLE messages, conversations, chunks, documents CASCADE"))
+        connection.execute(text("TRUNCATE TABLE messages, conversations, document_files, chunks, documents, users CASCADE"))
 
     import main
 

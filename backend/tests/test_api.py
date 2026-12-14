@@ -332,3 +332,39 @@ def test_feedback_rename_export_and_delete(client, rules):
 
     assert client.delete(f"/api/conversations/{conversation_id}").status_code == 204
     assert client.get(f"/api/conversations/{conversation_id}").status_code == 404
+
+
+def test_file_copy_in_database_survives_a_wiped_disk(client, tmp_path, monkeypatch):
+    from pathlib import Path
+
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "STORE_FILES_IN_DB", True)
+    pdf = make_pdf(tmp_path / "statutes.pdf", PAGES)
+    document = upload(client, pdf)
+
+    # A free host restarts with an empty disk.
+    stored = client.get(f"/api/documents/{document['id']}").json()
+    for path in Path(settings.UPLOAD_DIR).iterdir():
+        path.unlink()
+
+    served = client.get(f"/api/documents/{document['id']}/file")
+    assert served.status_code == 200
+    assert served.content == pdf.read_bytes()
+
+    assert client.post(f"/api/documents/{document['id']}/reindex").status_code == 200
+    assert client.get(f"/api/documents/{document['id']}").json()["chunk_count"] == stored["chunk_count"]
+
+    assert client.delete(f"/api/documents/{document['id']}").status_code == 204
+
+
+def test_missing_file_without_database_copy_is_reported(client, rules):
+    from pathlib import Path
+
+    from app.core.config import settings
+
+    for path in Path(settings.UPLOAD_DIR).iterdir():
+        path.unlink()
+
+    assert client.get(f"/api/documents/{rules['id']}/file").status_code == 404
+    assert client.post(f"/api/documents/{rules['id']}/reindex").status_code == 410

@@ -1,0 +1,43 @@
+# Run the whole app on one computer, with nothing to install but Docker:
+#
+#   copy .env.docker.example to .env.docker and fill it in
+#   docker compose up --build
+#   open http://localhost:8000
+#
+# Data (documents, index, chats) is kept in the "pgdata" volume.
+
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: knowledgehub
+      POSTGRES_PASSWORD: knowledgehub
+      POSTGRES_DB: knowledgehub
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U knowledgehub -d knowledgehub"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  app:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file:
+      - path: .env.docker
+        required: false
+    environment:
+      DATABASE_URL: postgresql://knowledgehub:knowledgehub@db:5432/knowledgehub
+    ports:
+      - "8000:8000"
+    volumes:
+      - uploads:/app/data/uploads
+
+volumes:
+  pgdata:
+  uploads:

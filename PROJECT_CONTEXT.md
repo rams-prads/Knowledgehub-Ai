@@ -127,6 +127,41 @@ question + history
   streaming parser, chat flow, source viewer, ratings, history list and
   document actions.
 
+### Phase 4: login, Docker, hosting
+
+- **Login (optional)**: `AUTH_ENABLED` (off by default) and `SECRET_KEY`
+  (32+ characters, checked at startup). Table `users` (migration
+  `e9b2c7d15a48`), scrypt password hashes and HMAC-signed session tokens
+  from the standard library (`app/services/auth_service.py`), sent as an
+  HttpOnly cookie `kh_session` or `Authorization: Bearer`. Five failed
+  logins per username (twenty per client address) in five minutes pause
+  attempts. Roles: admin (documents, users, feedback report) and viewer
+  (search, chat, own history). `app/api/deps.py` has `require_user`,
+  `require_admin`, `current_user_id`; every router except health and auth
+  needs a user when login is on. Conversations and feedback are per user.
+  Endpoints: `GET /auth/session`, `POST /auth/login`, `POST /auth/logout`,
+  `POST /auth/password`, `GET/POST /users`, `DELETE /users/{id}`.
+  `scripts/create_user.py` makes accounts and resets passwords.
+- **Frontend**: `components/auth/AuthGate.tsx` shows a sign-in screen when
+  the server asks for one and returns to it on any 401; the sidebar shows
+  the user with a sign-out button; viewers see a read-only upload page.
+- **Files in the database (optional)**: `STORE_FILES_IN_DB` keeps a copy of
+  each upload in table `document_files` (migration `f3a9d2b6c814`);
+  `DocumentService.local_file` restores it to disk when the host wiped it.
+  `StorageService.upload_dir` now reads `UPLOAD_DIR` on every use.
+- **Docker**: `Dockerfile` (Node build stage, then Python 3.12 slim with CPU
+  torch, Tesseract, models baked in unless `PRELOAD_MODELS=0`, non-root uid
+  1000), `docker/start.sh` (waits for the database, `alembic upgrade head`,
+  uvicorn on `$PORT`), `docker-compose.yml` (pgvector/pgvector:pg16 plus the
+  app, volumes for data), `.env.docker.example`, `.dockerignore`.
+  `docs/HOSTING.md`: own computer with Docker (recommended, optional
+  Cloudflare Tunnel), Hugging Face Spaces with Neon or Supabase, other hosts.
+- **Checked**: 60 backend tests and 11 frontend tests pass; migrations up,
+  down and up again; the image built in the dev sandbox (with PyPI torch,
+  as the CPU index and Hugging Face were blocked there) and ran its
+  migrations against a pgvector container. Not checked: model download and
+  serving inside the image, a real host.
+
 ## Architecture / pipeline (end to end) (before the upgrade)
 
 ```

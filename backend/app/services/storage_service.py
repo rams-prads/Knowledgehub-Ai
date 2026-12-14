@@ -11,9 +11,13 @@ COPY_BLOCK = 1024 * 1024
 
 
 class StorageService:
-    def __init__(self):
-        self.upload_dir = Path(settings.UPLOAD_DIR)
-        self.upload_dir.mkdir(parents=True, exist_ok=True)
+
+    @property
+    def upload_dir(self) -> Path:
+        # Read on every use, so a changed UPLOAD_DIR (tests, tools) applies.
+        path = Path(settings.UPLOAD_DIR)
+        path.mkdir(parents=True, exist_ok=True)
+        return path
 
     def save_file(self, file: UploadFile) -> dict:
         """Save an upload under a random name, hashing it on the way so
