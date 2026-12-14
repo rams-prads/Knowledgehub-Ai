@@ -269,6 +269,7 @@ export async function streamChatMessage(
   const decoder = new TextDecoder();
   let buffer = "";
   let streamError: string | null = null;
+  let finished = false;
 
   const processFrame = (frame: string) => {
     let event = "message";
@@ -313,6 +314,7 @@ export async function streamChatMessage(
         handlers.onVerification?.(payload as unknown as Verification);
         break;
       case "done":
+        finished = true;
         handlers.onDone?.(payload as SavedIds);
         break;
       case "error":
@@ -343,6 +345,12 @@ export async function streamChatMessage(
 
   if (streamError) {
     throw new Error(streamError);
+  }
+
+  if (!finished && !signal?.aborted) {
+    // The server stopped sending before the answer finished, for example
+    // when the host cut the request off at its time limit.
+    throw new Error("The answer was cut off before it finished. Ask again in a moment.");
   }
 }
 

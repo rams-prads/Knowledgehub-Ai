@@ -198,6 +198,7 @@ export default function ChatWindow({
     };
 
     let streamedAny = false;
+    let reachedServer = false;
     const controller = new AbortController();
     abortRef.current = controller;
 
@@ -208,6 +209,7 @@ export default function ChatWindow({
         {
           onStatus: (status) => setStage(`${status.message}...`),
           onSources: (sources, confidence) => {
+            reachedServer = true;
             ensureAssistantMessage();
             updateMessage(assistantId, { sources, confidence });
           },
@@ -231,6 +233,12 @@ export default function ChatWindow({
         // Stopped by the user: keep what arrived.
       } else if (streamedAny) {
         setError("The answer was interrupted. Ask again to get the full answer.");
+      } else if (reachedServer) {
+        // The server found sources but could not write the answer (for
+        // example Gemini was too busy). Asking again the slow way would only
+        // wait a second time, so show the reason instead.
+        setMessages((current) => current.filter((item) => item.id !== assistantId));
+        setError(streamError instanceof Error ? streamError.message : "Could not get an answer from the server.");
       } else {
         // Nothing rendered yet: try the non-streaming endpoint once.
         setMessages((current) => current.filter((item) => item.id !== assistantId));
@@ -387,6 +395,7 @@ export default function ChatWindow({
             <ChatMessage
               isStreaming={message.id === streamingId}
               key={message.id}
+              pendingText={stage}
               message={message}
               onOpenSource={setOpenSource}
               onRate={(rated, rating, comment) => void handleRate(rated, rating, comment)}

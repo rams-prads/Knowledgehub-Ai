@@ -23,11 +23,18 @@ const NOTES_SHOWN = 5;
 interface ChatMessageProps {
   message: ChatMessageRecord;
   isStreaming?: boolean;
+  pendingText?: string;
   onOpenSource?: (source: SourceRecord) => void;
   onRate?: (message: ChatMessageRecord, rating: -1 | 0 | 1, comment?: string) => void;
 }
 
-export default function ChatMessage({ message, isStreaming = false, onOpenSource, onRate }: ChatMessageProps) {
+export default function ChatMessage({
+  message,
+  isStreaming = false,
+  pendingText,
+  onOpenSource,
+  onRate,
+}: ChatMessageProps) {
   if (message.role === "user") {
     return (
       <div className="question">
@@ -42,10 +49,18 @@ export default function ChatMessage({ message, isStreaming = false, onOpenSource
     );
   }
 
-  return <Answer isStreaming={isStreaming} message={message} onOpenSource={onOpenSource} onRate={onRate} />;
+  return (
+    <Answer
+      isStreaming={isStreaming}
+      message={message}
+      pendingText={pendingText}
+      onOpenSource={onOpenSource}
+      onRate={onRate}
+    />
+  );
 }
 
-function Answer({ message, isStreaming = false, onOpenSource, onRate }: ChatMessageProps) {
+function Answer({ message, isStreaming = false, pendingText, onOpenSource, onRate }: ChatMessageProps) {
   const [copied, setCopied] = useState(false);
   const [askingWhy, setAskingWhy] = useState(false);
   const [comment, setComment] = useState("");
@@ -81,11 +96,18 @@ function Answer({ message, isStreaming = false, onOpenSource, onRate }: ChatMess
   return (
     <article aria-busy={isStreaming || undefined} className={`answer ${isStreaming ? "is-streaming" : ""}`}>
       <div className="answer-body">
-        <div className="markdown-body">
-          <ReactMarkdown rehypePlugins={[rehypeKatex]} remarkPlugins={[remarkMath]}>
-            {normalizeMathDelimiters(message.content)}
-          </ReactMarkdown>
-        </div>
+        {isStreaming && !message.content ? (
+          <div className="pending" role="status">
+            <span aria-hidden="true" className="pending-bar" />
+            <p>{pendingText ?? "Writing the answer..."}</p>
+          </div>
+        ) : (
+          <div className="markdown-body">
+            <ReactMarkdown rehypePlugins={[rehypeKatex]} remarkPlugins={[remarkMath]}>
+              {normalizeMathDelimiters(message.content)}
+            </ReactMarkdown>
+          </div>
+        )}
 
         {showFooter ? (
           <div className="answer-foot">
