@@ -1,5 +1,5 @@
-import { Check, MessageSquare, Pencil, Plus, Scale, Search, Trash2, X } from "lucide-react";
-import { useState } from "react";
+import { Check, Pencil, Plus, Scale, Search, Trash2, X } from "lucide-react";
+import { useId, useState } from "react";
 
 import type { ConversationSummary } from "../../types/api";
 
@@ -38,18 +38,20 @@ export default function ConversationList({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
+  const headingId = useId();
 
   return (
-    <div className="history">
-      <div className="history-header">
-        <span className="kh-note-title">Chat history</span>
-        <button className="history-new" title="New chat" type="button" onClick={onNew}>
-          <Plus size={15} />
+    <section aria-labelledby={headingId} className="history">
+      <div className="history-head">
+        <h2 id={headingId}>Recent questions</h2>
+        <button aria-label="New chat" className="icon-btn" title="New chat" type="button" onClick={onNew}>
+          <Plus size={16} />
         </button>
       </div>
 
       <label className="history-search">
-        <Search size={14} />
+        <Search aria-hidden="true" size={14} />
+        <span className="sr-only">Search conversations</span>
         <input
           placeholder="Search conversations"
           type="search"
@@ -60,7 +62,9 @@ export default function ConversationList({
 
       <ul className="history-list">
         {conversations.length === 0 ? (
-          <li className="history-empty">{search ? "No matches." : "Your questions will appear here."}</li>
+          <li className="history-empty">
+            {search ? "No conversation matches that search." : "Questions you ask are kept here."}
+          </li>
         ) : null}
 
         {conversations.map((conversation) => (
@@ -75,6 +79,7 @@ export default function ConversationList({
                 }}
               >
                 <input
+                  aria-label="Conversation name"
                   autoFocus
                   maxLength={200}
                   value={draft}
@@ -83,8 +88,8 @@ export default function ConversationList({
                     if (event.key === "Escape") setEditingId(null);
                   }}
                 />
-                <button aria-label="Save name" type="submit">
-                  <Check size={14} />
+                <button aria-label="Save name" className="icon-btn" type="submit">
+                  <Check size={15} />
                 </button>
               </form>
             ) : confirmingId === conversation.id ? (
@@ -100,20 +105,30 @@ export default function ConversationList({
                 >
                   Delete
                 </button>
-                <button aria-label="Keep" type="button" onClick={() => setConfirmingId(null)}>
+                <button aria-label="Keep" className="icon-btn" type="button" onClick={() => setConfirmingId(null)}>
                   <X size={14} />
                 </button>
               </div>
             ) : (
               <>
-                <button className="history-open" type="button" onClick={() => onSelect(conversation.id)}>
-                  {conversation.mode === "dispute" ? <Scale size={14} /> : <MessageSquare size={14} />}
-                  <span className="history-title">{conversation.title}</span>
+                <button
+                  aria-current={conversation.id === activeId ? "true" : undefined}
+                  className="history-open"
+                  type="button"
+                  onClick={() => onSelect(conversation.id)}
+                >
+                  <span className="history-title">
+                    {conversation.mode === "dispute" ? (
+                      <Scale aria-label="Dispute analysis" className="history-mode" size={13} />
+                    ) : null}
+                    {conversation.title}
+                  </span>
                   <span className="history-time">{when(conversation.updated_at)}</span>
                 </button>
                 <span className="history-tools">
                   <button
                     aria-label="Rename"
+                    className="icon-btn"
                     title="Rename"
                     type="button"
                     onClick={() => {
@@ -123,7 +138,13 @@ export default function ConversationList({
                   >
                     <Pencil size={13} />
                   </button>
-                  <button aria-label="Delete" title="Delete" type="button" onClick={() => setConfirmingId(conversation.id)}>
+                  <button
+                    aria-label="Delete"
+                    className="icon-btn"
+                    title="Delete"
+                    type="button"
+                    onClick={() => setConfirmingId(conversation.id)}
+                  >
                     <Trash2 size={13} />
                   </button>
                 </span>
@@ -132,6 +153,6 @@ export default function ConversationList({
           </li>
         ))}
       </ul>
-    </div>
+    </section>
   );
 }

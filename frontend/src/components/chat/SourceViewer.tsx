@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 
 import { documentFileUrl, getChunks } from "../../services/api";
 import type { ChunkRecord, SourceRecord } from "../../types/api";
-import { pageText } from "./sourceUtils";
+import { pageText, reflow } from "./sourceUtils";
 
 interface SourceViewerProps {
   source: SourceRecord;
@@ -70,77 +70,77 @@ export default function SourceViewer({ source, onClose }: SourceViewerProps) {
         : [];
 
   return (
-    <div className="viewer-backdrop" role="presentation" onClick={onClose}>
+    <div className="scrim is-right" role="presentation" onClick={onClose}>
       <aside
         aria-label="Source"
         aria-modal="true"
-        className="viewer-drawer"
+        className="viewer"
         role="dialog"
         onClick={(event) => event.stopPropagation()}
       >
-        <header className="viewer-header">
+        <header className="viewer-head">
           <div className="viewer-title">
-            <FileText size={18} />
-            <div>
-              <h3>{source.section_title || "Untitled passage"}</h3>
-              <p>
-                {source.filename}
-                {pages ? ` · ${pages}` : ""}
-              </p>
-            </div>
+            <p className="viewer-file">
+              <FileText aria-hidden="true" size={14} />
+              <span>{source.filename}</span>
+              {pages ? <span className="viewer-pages">{pages}</span> : null}
+            </p>
+            <h2>{source.section_title || "Untitled passage"}</h2>
           </div>
 
           <div className="viewer-actions">
             <a
-              className="viewer-link"
+              className="btn ghost small"
               href={documentFileUrl(source.document_id, pdf ? source.page_index : null)}
               rel="noreferrer"
               target="_blank"
             >
-              <ExternalLink size={15} />
+              <ExternalLink aria-hidden="true" size={14} />
               Open file
             </a>
-            <button aria-label="Close" className="icon-button" type="button" onClick={onClose}>
+            <button aria-label="Close" autoFocus className="icon-btn" type="button" onClick={onClose}>
               <X size={18} />
             </button>
           </div>
         </header>
 
-        <section className="viewer-passages">
-          <h4>Passage</h4>
-          {failed && chunks.length === 0 ? (
-            <p className="viewer-muted">The passage could not be loaded.</p>
-          ) : null}
-          {chunks.map((chunk) => (
-            <div
-              className={`viewer-passage ${chunk.chunk_index === source.chunk_index ? "is-cited" : "is-context"}`}
-              key={chunk.chunk_index}
-            >
-              {chunk.chunk_index === source.chunk_index ? null : (
-                <span className="viewer-context-label">
-                  {chunk.chunk_index < source.chunk_index ? "Before" : "After"}
-                </span>
-              )}
-              <p>{chunk.text}</p>
-            </div>
-          ))}
-        </section>
-
-        {pdf ? (
-          <section className="viewer-page">
-            <button className="viewer-toggle" type="button" onClick={() => setShowPage((value) => !value)}>
-              {showPage ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
-              {showPage ? "Hide the original page" : "Show the original page"}
-            </button>
-            {showPage ? (
-              <iframe
-                key={sourceKey}
-                src={documentFileUrl(source.document_id, source.page_index)}
-                title={`${source.filename}${pages ? `, ${pages}` : ""}`}
-              />
-            ) : null}
+        <div className="viewer-scroll">
+          <section aria-label="Passage" className="viewer-text">
+            {failed && chunks.length === 0 ? <p className="viewer-muted">The passage could not be loaded.</p> : null}
+            {loaded?.key !== sourceKey && !failed ? <p className="viewer-muted">Loading the text around it...</p> : null}
+            {chunks.map((chunk) => {
+              const cited = chunk.chunk_index === source.chunk_index;
+              return (
+                <div className={`viewer-passage ${cited ? "is-cited" : "is-context"}`} key={chunk.chunk_index}>
+                  {cited ? (
+                    <span className="viewer-label">Cited passage</span>
+                  ) : (
+                    <span className="viewer-label">{chunk.chunk_index < source.chunk_index ? "Before" : "After"}</span>
+                  )}
+                  {reflow(chunk.text).map((paragraph, index) => (
+                    <p key={index}>{paragraph}</p>
+                  ))}
+                </div>
+              );
+            })}
           </section>
-        ) : null}
+
+          {pdf ? (
+            <section className="viewer-page">
+              <button aria-expanded={showPage} className="viewer-toggle" type="button" onClick={() => setShowPage((value) => !value)}>
+                {showPage ? <ChevronUp aria-hidden="true" size={16} /> : <ChevronDown aria-hidden="true" size={16} />}
+                {showPage ? "Hide the original page" : "Show the original page"}
+              </button>
+              {showPage ? (
+                <iframe
+                  key={sourceKey}
+                  src={documentFileUrl(source.document_id, source.page_index)}
+                  title={`${source.filename}${pages ? `, ${pages}` : ""}`}
+                />
+              ) : null}
+            </section>
+          ) : null}
+        </div>
       </aside>
     </div>
   );

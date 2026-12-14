@@ -33,15 +33,12 @@ function renderPanel(overrides: Partial<Parameters<typeof UploadPanel>[0]> = {})
     onDocumentChanged: vi.fn(),
     onDocumentDeleted: vi.fn(),
     onSelectDocument: vi.fn(),
-    onScopeChange: vi.fn(),
   };
 
   render(
     <UploadPanel
       activeDocumentId={null}
       documents={[document]}
-      retrievalScope="database"
-      sessionDocuments={[]}
       {...handlers}
       {...overrides}
     />,
@@ -59,7 +56,7 @@ describe("UploadPanel", () => {
   it("shows document details and warnings", () => {
     renderPanel();
 
-    expect(screen.getByText("PDF · 424 pages · 731 sections · 5.1 MB")).toBeTruthy();
+    expect(screen.getByText("PDF, 424 pages, 731 sections, 5.1 MB")).toBeTruthy();
     expect(screen.getByText(/read with OCR/)).toBeTruthy();
   });
 
