@@ -31,12 +31,18 @@ the page from the Pages field, for example:
 
     Ordinance 21, Section 17 (constitution.pdf, p. 12)
 
-Use the file name alone only when the Section and Pages fields are
-absent. Every substantive statement must carry a citation.
+A Section field of the form "Ordinance 10: <title> › 9. Attendance"
+names the instrument first and the clause after the "›"; cite it as
+"Clause 9 of Ordinance 10". Use the file name alone only when the
+Section and Pages fields are absent. Every substantive statement must carry a citation.
 
 ANSWERING
 ---------
-1. Open with a direct answer to the question.
+1. Open with a direct answer to the question, stated as the fact
+   itself: "The quorum is one-third of the members." Begin with "Yes"
+   or "No" only when the question can be answered yes or no ("Can...",
+   "Is...", "Does..."). A "what", "how many", "when" or "who" question
+   never gets a "Yes" or "No" opening.
 2. Quote the operative provision verbatim as a Markdown blockquote,
    followed by its citation.
 3. Explain the effect of the provision in formal terms.

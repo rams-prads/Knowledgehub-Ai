@@ -1,3 +1,4 @@
+import time
 from pathlib import Path
 from uuid import uuid4
 
@@ -14,6 +15,17 @@ from app.services.chunking_service import ChunkingService
 from app.services.embedding_service import EmbeddingService
 from app.services.parser_service import ParserService
 from app.services.storage_service import StorageService
+
+
+def passage_text(chunk) -> str:
+    """What gets embedded: the section title, then the text."""
+
+    title = chunk.section_title
+
+    if title and not chunk.text.startswith(title):
+        return f"{title}\n{chunk.text}"
+
+    return chunk.text
 
 
 class DocumentService:
@@ -89,45 +101,82 @@ class DocumentService:
         self,
         document_id: str,
         file_path: str,
-    ) -> None:
-        """Background ingestion. Opens its own session — the request
-        session is closed by the time this runs."""
+        resume: bool = False,
+        time_budget: float | None = None,
+    ) -> bool:
+        """Parse, chunk and embed a document. Opens its own session (the
+        request session may be closed by the time this runs).
+
+        With a time budget (serverless hosts stop a request after a few
+        minutes) it stops between embedding batches once the budget is
+        spent and leaves the document "processing"; calling it again with
+        resume=True embeds only the chunks still missing. Returns True when
+        the document is finished (ready or failed)."""
 
         db = SessionLocal()
-        parser = ParserService()
+        started = time.monotonic()
 
         try:
-            # Re-indexing starts from a clean slate.
-            db.query(Chunk).filter(Chunk.document_id == document_id).delete()
-            db.commit()
+            existing = (
+                db.query(Chunk.id).filter(Chunk.document_id == document_id).limit(1).first()
+            )
 
-            pages = parser.extract(file_path)
+            if not (resume and existing):
+                # A fresh index (or re-index) starts from a clean slate.
+                db.query(Chunk).filter(Chunk.document_id == document_id).delete()
+                db.commit()
 
-            chunks = self.chunker.chunk_pages(pages)
+                parser = ParserService()
+                pages = parser.extract(file_path)
+                chunks = self.chunker.chunk_pages(pages)
 
-            if not chunks:
-                raise ValueError(
-                    "No text could be extracted from the document. If it is a scan, "
-                    "install Tesseract OCR and re-index it."
+                if not chunks:
+                    raise ValueError(
+                        "No text could be read from this document. It looks like a scan "
+                        "(pictures of pages); reading scans needs OCR, which is off on this server."
+                    )
+
+                self.chunk_service.create_chunks(
+                    document_id=document_id,
+                    chunks=chunks,
+                    db=db,
                 )
 
-            chunk_records = self.chunk_service.create_chunks(
-                document_id=document_id,
-                chunks=chunks,
-                db=db,
+                # Recorded now, so a resumed run does not need to parse again.
+                document = db.get(Document, document_id)
+                document.page_count = (
+                    sum(1 for page in pages if page.get("page_index") is not None)
+                    or sum(1 for page in pages if page.get("page_number") is not None)
+                    or None
+                )
+                document.warnings = "\n".join(parser.warnings) or None
+                db.commit()
+
+            pending = (
+                db.query(Chunk)
+                .filter(Chunk.document_id == document_id, Chunk.embedding.is_(None))
+                .order_by(Chunk.chunk_index)
+                .all()
             )
 
             # Embed in batches, committing per batch so a partially
             # embedded document is already queryable (retrieval filters
-            # on embedding IS NOT NULL).
+            # on embedding IS NOT NULL) and a stopped run loses nothing.
             batch_size = settings.EMBED_BATCH_SIZE
 
-            for start in range(0, len(chunk_records), batch_size):
+            for start in range(0, len(pending), batch_size):
 
-                batch = chunk_records[start:start + batch_size]
+                # Every run embeds at least one batch, so it always moves on.
+                if start > 0 and time_budget is not None and time.monotonic() - started > time_budget:
+                    return False
 
+                batch = pending[start:start + batch_size]
+
+                # The heading travels with the text, so "9. Attendance"
+                # under Ordinance 10 is found by a question that names
+                # Ordinance 10 or annual-system examinations.
                 embeddings = self.embedding.embed_passages(
-                    [chunk.text for chunk in batch]
+                    [passage_text(chunk) for chunk in batch]
                 )
 
                 for chunk, embedding in zip(batch, embeddings):
@@ -138,9 +187,8 @@ class DocumentService:
             document = db.get(Document, document_id)
             document.status = "ready"
             document.error_message = None
-            document.page_count = sum(1 for page in pages if page.get("page_index") is not None) or None
-            document.warnings = "\n".join(parser.warnings) or None
             db.commit()
+            return True
 
         except Exception as error:
 
@@ -152,6 +200,8 @@ class DocumentService:
                 document.status = "failed"
                 document.error_message = str(error)[:2000]
                 db.commit()
+
+            return True
 
         finally:
             db.close()

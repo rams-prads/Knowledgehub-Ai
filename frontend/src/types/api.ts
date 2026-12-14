@@ -12,6 +12,7 @@ export interface DocumentRecord {
   file_size?: number | null;
   page_count?: number | null;
   chunk_count?: number | null;
+  indexed_count?: number | null;
   warnings?: string | null;
   duplicate?: boolean;
 }

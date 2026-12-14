@@ -167,6 +167,11 @@ export async function reindexDocument(id: string): Promise<DocumentRecord> {
   return response.data;
 }
 
+export async function continueIndexing(id: string): Promise<DocumentRecord> {
+  const response = await api.post<DocumentRecord>(`/documents/${id}/continue`);
+  return response.data;
+}
+
 export async function deleteDocument(id: string): Promise<void> {
   await api.delete(`/documents/${id}`);
 }

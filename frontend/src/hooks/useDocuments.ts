@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { getDocuments } from "../services/api";
+import { continueIndexing, getDocuments } from "../services/api";
 import type { DocumentRecord } from "../types/api";
 
 const documentsCacheKey = "knowledgehub.documents";
@@ -129,6 +129,46 @@ export function useDocuments() {
 
     return () => window.clearInterval(interval);
   }, [hasProcessing, refresh]);
+
+  // A long book takes more than one request to index (the host stops each
+  // request after a few minutes). While one is unfinished and its sections
+  // exist, ask the server to carry on, one request at a time. Readers who
+  // are not admins get a 403 and simply wait for an admin's tab.
+  const continuing = useRef<string | null>(null);
+  const continueAllowed = useRef(true);
+  const stalled = documents.find(
+    (document) => document.status === "processing" && (document.chunk_count ?? 0) > 0,
+  );
+  const stalledId = stalled?.id ?? null;
+
+  useEffect(() => {
+    if (!stalledId || continuing.current || !continueAllowed.current) {
+      return;
+    }
+
+    continuing.current = stalledId;
+
+    continueIndexing(stalledId)
+      .then((updated) => {
+        setDocuments((current) => current.map((item) => (item.id === updated.id ? { ...item, ...updated } : item)));
+      })
+      .then(() => {
+        continuing.current = null;
+        void refresh();
+      })
+      .catch((error: { response?: { status?: number } }) => {
+        const status = error?.response?.status;
+        if (status === 401 || status === 403) {
+          continueAllowed.current = false;
+        }
+        // A request stopped by the host still saved its progress; wait a
+        // moment before the next one so a real fault does not loop fast.
+        window.setTimeout(() => {
+          continuing.current = null;
+          void refresh();
+        }, 5000);
+      });
+  }, [stalledId, documents, refresh]);
 
   const addDocument = useCallback((document: DocumentRecord) => {
     setDocuments((current) => [
