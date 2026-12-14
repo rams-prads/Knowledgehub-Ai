@@ -4,14 +4,15 @@ import {
   Check,
   CheckCircle2,
   ExternalLink,
-  FilePlus2,
   FileText,
   ListTree,
   Loader2,
   Lock,
   MessageSquareText,
   Pencil,
+  Plus,
   RefreshCw,
+  Search,
   Trash2,
   Upload,
 } from "lucide-react";
@@ -51,6 +52,8 @@ interface UploadPanelProps {
   onDocumentDeleted: (id: string) => void;
   /** Limits the chat to one document (null for all of them). */
   onSelectDocument: (documentId: string | null) => void;
+  /** Whether the server reads scanned pages (OCR). Off on Vercel. */
+  ocrEnabled?: boolean;
 }
 
 export default function UploadPanel({
@@ -61,7 +64,9 @@ export default function UploadPanel({
   onDocumentChanged,
   onDocumentDeleted,
   onSelectDocument,
+  ocrEnabled = true,
 }: UploadPanelProps) {
+  const [filter, setFilter] = useState("");
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
@@ -149,13 +154,36 @@ export default function UploadPanel({
       : `${plural(ready.length, "document")} ready to search, with ${plural(pages, "page")} in ${plural(sections, "section")}.` +
         (indexing > 0 ? ` ${plural(indexing, "more is", "more are")} being indexed.` : "");
 
+  const needle = filter.trim().toLowerCase();
+  const shown = needle
+    ? documents.filter((document) => document.original_filename.toLowerCase().includes(needle))
+    : documents;
+
+  const fileInput = (
+    <input
+      ref={inputRef}
+      multiple
+      className="sr-only"
+      tabIndex={-1}
+      type="file"
+      accept=".pdf,.docx,.txt,.md,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,text/markdown"
+      onChange={(event) => void handleFiles(event.target.files)}
+    />
+  );
+
   return (
     <div className="library">
       <header className="library-head">
-        <div>
+        <div className="library-title">
           <h1>Library</h1>
           <p>{summary} Answers come only from these documents.</p>
         </div>
+        {canManage ? (
+          <button className="btn primary" disabled={isUploading} type="button" onClick={() => inputRef.current?.click()}>
+            {isUploading ? <Loader2 aria-hidden="true" className="spin" size={16} /> : <Plus aria-hidden="true" size={16} />}
+            {isUploading ? "Uploading..." : "Add documents"}
+          </button>
+        ) : null}
       </header>
 
       {canManage ? (
@@ -179,34 +207,24 @@ export default function UploadPanel({
           }}
         >
           <span aria-hidden="true" className="intake-icon">
-            {isUploading ? <Loader2 className="spin" size={20} /> : <Upload size={20} />}
+            {isUploading ? <Loader2 className="spin" size={18} /> : <Upload size={18} />}
           </span>
           <div className="intake-text">
-            <strong>{isUploading ? "Uploading..." : isDragging ? "Drop to add these files" : "Add documents"}</strong>
+            <strong>{isUploading ? "Reading and indexing..." : isDragging ? "Drop to add these files" : "Drag files here to add them"}</strong>
             <span>
-              Drop PDF, Word, .txt or .md files here. Tables and scanned pages are read too, and the same file is
-              never added twice.
+              PDF, Word, .txt or .md.{" "}
+              {ocrEnabled
+                ? "Tables and scanned pages are read too."
+                : "Use PDFs with selectable text; scanned pages are not read on this server."}{" "}
+              The same file is never added twice.
             </span>
           </div>
-
-          <input
-            ref={inputRef}
-            multiple
-            tabIndex={-1}
-            type="file"
-            accept=".pdf,.docx,.txt,.md,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,text/markdown"
-            onChange={(event) => void handleFiles(event.target.files)}
-          />
-
-          <button className="btn primary" disabled={isUploading} type="button" onClick={() => inputRef.current?.click()}>
-            <FilePlus2 aria-hidden="true" size={16} />
-            Choose files
-          </button>
+          {fileInput}
         </div>
       ) : (
         <div className="intake is-readonly">
           <span aria-hidden="true" className="intake-icon">
-            <Lock size={18} />
+            <Lock size={17} />
           </span>
           <div className="intake-text">
             <strong>Read-only access</strong>
@@ -223,29 +241,51 @@ export default function UploadPanel({
 
       {documents.length === 0 ? (
         <div className="library-empty">
-          <BookOpen aria-hidden="true" size={26} />
-          <p>
-            <strong>The library is empty.</strong> Add the rule books, statutes and ordinances. Each is read section by
-            section and indexed for search.
-          </p>
+          <span aria-hidden="true" className="library-empty-icon">
+            <BookOpen size={22} />
+          </span>
+          <strong>The library is empty</strong>
+          <p>Add the rule books, statutes and ordinances. Each is read section by section and indexed for search.</p>
         </div>
       ) : (
-        <ul aria-label="Documents" className="doc-list">
-          {documents.map((document) => (
-            <DocumentCard
-              canManage={canManage}
-              document={document}
-              isSelected={activeDocumentId === document.id}
-              key={document.id}
-              onChanged={onDocumentChanged}
-              onDeleted={(id) => {
-                if (activeDocumentId === id) onSelectDocument(null);
-                onDocumentDeleted(id);
-              }}
-              onSelect={() => onSelectDocument(activeDocumentId === document.id ? null : document.id)}
-            />
-          ))}
-        </ul>
+        <section aria-label="Documents" className="doc-section">
+          <div className="doc-toolbar">
+            <h2>
+              Documents <span>{documents.length}</span>
+            </h2>
+            {documents.length > 3 ? (
+              <label className="doc-filter">
+                <Search aria-hidden="true" size={14} />
+                <span className="sr-only">Filter documents</span>
+                <input
+                  placeholder="Filter by name"
+                  type="search"
+                  value={filter}
+                  onChange={(event) => setFilter(event.target.value)}
+                />
+              </label>
+            ) : null}
+          </div>
+
+          {shown.length === 0 ? <p className="doc-none">No document name contains &ldquo;{filter}&rdquo;.</p> : null}
+
+          <ul aria-label="Documents" className="doc-list">
+            {shown.map((document) => (
+              <DocumentCard
+                canManage={canManage}
+                document={document}
+                isSelected={activeDocumentId === document.id}
+                key={document.id}
+                onChanged={onDocumentChanged}
+                onDeleted={(id) => {
+                  if (activeDocumentId === id) onSelectDocument(null);
+                  onDocumentDeleted(id);
+                }}
+                onSelect={() => onSelectDocument(activeDocumentId === document.id ? null : document.id)}
+              />
+            ))}
+          </ul>
+        </section>
       )}
     </div>
   );
@@ -293,7 +333,9 @@ function DocumentCard({ canManage, document, isSelected, onSelect, onChanged, on
   const isReady = document.status === "ready" || document.status === "uploaded";
   const isProcessing = document.status === "processing";
   const isFailed = document.status === "failed";
-  const isPdf = (document.file_type ?? document.original_filename.split(".").pop()) === "pdf";
+  const extension = (document.file_type ?? document.original_filename.split(".").pop() ?? "").toLowerCase();
+  const isPdf = extension === "pdf";
+  const typeName = (extension || "file").slice(0, 4).toUpperCase();
 
   async function act(action: () => Promise<void>) {
     setBusy(true);
@@ -318,13 +360,16 @@ function DocumentCard({ canManage, document, isSelected, onSelect, onChanged, on
 
   return (
     <li className={`doc ${state} ${isSelected ? "is-selected" : ""}`}>
-      <span aria-hidden="true" className="doc-icon">
+      <span aria-hidden="true" className={`doc-icon is-${typeName.toLowerCase()}`}>
         {isProcessing ? (
-          <Loader2 className="spin" size={18} />
+          <Loader2 className="spin" size={17} />
         ) : isFailed ? (
-          <AlertCircle size={18} />
+          <AlertCircle size={17} />
         ) : (
-          <FileText size={18} />
+          <>
+            <FileText size={17} />
+            <span className="doc-type">{typeName}</span>
+          </>
         )}
       </span>
 
@@ -399,6 +444,7 @@ function DocumentCard({ canManage, document, isSelected, onSelect, onChanged, on
       <div className="doc-side">
         {isReady ? (
           <button
+            aria-label={isSelected ? "Asking this only" : "Ask about this"}
             aria-pressed={isSelected}
             className={`btn small ${isSelected ? "is-on" : "ghost"}`}
             title={isSelected ? "Search every document again" : "Ask questions about this document only"}
@@ -406,7 +452,7 @@ function DocumentCard({ canManage, document, isSelected, onSelect, onChanged, on
             onClick={onSelect}
           >
             {isSelected ? <Check aria-hidden="true" size={14} /> : <MessageSquareText aria-hidden="true" size={14} />}
-            {isSelected ? "Asking this only" : "Ask about this"}
+            <span className="hide-narrow">{isSelected ? "Asking this only" : "Ask about this"}</span>
           </button>
         ) : null}
 

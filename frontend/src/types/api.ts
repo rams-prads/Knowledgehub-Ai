@@ -132,6 +132,7 @@ export interface ServerInfo {
   query_rewrite: boolean;
   auth_enabled: boolean;
   max_upload_mb: number;
+  ocr_enabled?: boolean;
 }
 
 // ---------------------------------------------------------------- login

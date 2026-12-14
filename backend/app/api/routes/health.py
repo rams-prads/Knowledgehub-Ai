@@ -33,4 +33,5 @@ def info():
         "query_rewrite": settings.QUERY_REWRITE_ENABLED,
         "auth_enabled": settings.AUTH_ENABLED,
         "max_upload_mb": settings.MAX_UPLOAD_MB,
+        "ocr_enabled": settings.OCR_ENABLED,
     }

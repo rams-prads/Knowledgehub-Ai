@@ -1,12 +1,15 @@
-import { AlertTriangle, Check, ChevronDown, Copy, Scale, ShieldCheck, ThumbsDown, ThumbsUp } from "lucide-react";
-import { useState } from "react";
+import { AlertTriangle, Check, ChevronDown, Copy, FileText, Scale, ShieldCheck, ThumbsDown, ThumbsUp } from "lucide-react";
+import { Children, isValidElement, useState } from "react";
+import type { ReactNode } from "react";
+import type { Components } from "react-markdown";
 import ReactMarkdown from "react-markdown";
 import rehypeKatex from "rehype-katex";
 import remarkMath from "remark-math";
 import "katex/dist/katex.min.css";
 
 import type { ChatMessageRecord, SourceRecord, Verification } from "../../types/api";
-import { pageText, sourceExcerpt, sourceName, uniqueSources } from "./sourceUtils";
+import { pageText, sourceName, uniqueSources } from "./sourceUtils";
+import Thinking from "./Thinking";
 
 /**
  * remark-math only parses $/$$ delimiters, but Gemini often emits the
@@ -18,7 +21,40 @@ function normalizeMathDelimiters(content: string): string {
     .replace(/\\\(([\s\S]+?)\\\)/g, (_, expr: string) => `$${expr}$`);
 }
 
-const NOTES_SHOWN = 5;
+const NOTES_SHOWN = 4;
+
+function firstText(children: ReactNode): string {
+  for (const child of Children.toArray(children)) {
+    if (typeof child === "string") return child;
+    if (isValidElement<{ children?: ReactNode }>(child)) return firstText(child.props.children);
+    return "";
+  }
+  return "";
+}
+
+/**
+ * Quoted provisions read as the university's own words: a bordered extract
+ * in the serif. A paragraph that opens with a dash under a quote is its
+ * citation line.
+ */
+const markdownComponents: Components = {
+  blockquote: ({ children }) => <blockquote className="provision">{children}</blockquote>,
+  p: ({ children }) => {
+    const text = firstText(children).trimStart();
+    const isCitation = /^[—–]\s/.test(text);
+    return <p className={isCitation ? "cite-line" : undefined}>{children}</p>;
+  },
+  table: ({ children }) => (
+    <div className="table-wrap">
+      <table>{children}</table>
+    </div>
+  ),
+  a: ({ children, href }) => (
+    <a href={href} rel="noreferrer" target="_blank">
+      {children}
+    </a>
+  ),
+};
 
 interface ChatMessageProps {
   message: ChatMessageRecord;
@@ -44,7 +80,7 @@ export default function ChatMessage({
             Dispute analysis
           </span>
         ) : null}
-        <p>{message.content}</p>
+        <p className="bubble">{message.content}</p>
       </div>
     );
   }
@@ -95,128 +131,128 @@ function Answer({ message, isStreaming = false, pendingText, onOpenSource, onRat
 
   return (
     <article aria-busy={isStreaming || undefined} className={`answer ${isStreaming ? "is-streaming" : ""}`}>
-      <div className="answer-body">
-        {isStreaming && !message.content ? (
-          <div className="pending" role="status">
-            <span aria-hidden="true" className="pending-bar" />
-            <p>{pendingText ?? "Writing the answer..."}</p>
-          </div>
-        ) : (
-          <div className="markdown-body">
-            <ReactMarkdown rehypePlugins={[rehypeKatex]} remarkPlugins={[remarkMath]}>
-              {normalizeMathDelimiters(message.content)}
-            </ReactMarkdown>
-          </div>
-        )}
+      {isStreaming && !message.content ? (
+        <Thinking text={pendingText ?? "Writing the answer..."} />
+      ) : (
+        <div className="markdown-body">
+          <ReactMarkdown components={markdownComponents} rehypePlugins={[rehypeKatex]} remarkPlugins={[remarkMath]}>
+            {normalizeMathDelimiters(message.content)}
+          </ReactMarkdown>
+        </div>
+      )}
 
-        {showFooter ? (
-          <div className="answer-foot">
-            {message.verification ? <VerificationBadge verification={message.verification} /> : <span />}
-
-            {message.serverId ? (
-              <div className="answer-actions">
-                <button
-                  aria-label="Helpful"
-                  aria-pressed={message.rating === 1}
-                  className="icon-btn"
-                  title="Helpful"
-                  type="button"
-                  onClick={() => rate(1)}
-                >
-                  <ThumbsUp size={15} />
-                </button>
-                <button
-                  aria-label="Not helpful"
-                  aria-pressed={message.rating === -1}
-                  className="icon-btn is-negative"
-                  title="Not helpful"
-                  type="button"
-                  onClick={() => rate(-1)}
-                >
-                  <ThumbsDown size={15} />
-                </button>
-                <button
-                  aria-label="Copy answer"
-                  className={`icon-btn ${copied ? "is-done" : ""}`}
-                  title="Copy answer"
-                  type="button"
-                  onClick={() => void copyAnswer()}
-                >
-                  {copied ? <Check size={15} /> : <Copy size={15} />}
-                  <span aria-live="polite" className="copied">
-                    {copied ? "Copied" : ""}
-                  </span>
-                </button>
-              </div>
-            ) : null}
-          </div>
-        ) : null}
-
-        {askingWhy ? (
-          <form
-            className="feedback-form"
-            onSubmit={(event) => {
-              event.preventDefault();
-              onRate?.(message, -1, comment);
-              setAskingWhy(false);
-              setComment("");
-            }}
-          >
-            <label className="sr-only" htmlFor={`why-${message.id}`}>
-              What was wrong with this answer
-            </label>
-            <input
-              autoFocus
-              id={`why-${message.id}`}
-              maxLength={2000}
-              placeholder="What was wrong? (optional)"
-              value={comment}
-              onChange={(event) => setComment(event.target.value)}
-            />
-            <button className="btn" type="submit">
-              Send
-            </button>
-          </form>
-        ) : null}
-      </div>
-
-      {sources.length > 0 ? (
-        <aside aria-label="Sources" className="notes">
-          <h3 className="notes-head">
+      {sources.length > 0 && !(isStreaming && !message.content) ? (
+        <section aria-label="Sources" className="sources">
+          <h3 className="sources-head">
             Sources <span>{sources.length}</span>
           </h3>
-          <ol>
+          <ol className="sources-list">
             {notes.map((source, index) => {
               const name = sourceName(source);
               const pages = pageText(source);
-              const excerpt = sourceExcerpt(source);
 
               return (
-                <li key={`${source.document_id}-${source.chunk_index}`} style={{ animationDelay: `${index * 70}ms` }}>
+                <li key={`${source.document_id}-${source.chunk_index}`} style={{ animationDelay: `${index * 50}ms` }}>
                   <button
                     aria-label={`${name}${pages ? `, ${pages}` : ""}`}
-                    className="note"
+                    className="source-chip"
                     title={`Open the passage in ${source.filename}`}
                     type="button"
                     onClick={() => onOpenSource?.(source)}
                   >
-                    <span className="note-page">{pages ? pages.replace(/^Pages? /, "p. ") : "n.p."}</span>
-                    <span className="note-body">
-                      <span className="note-title">{name}</span>
-                      {excerpt ? <span className="note-excerpt">{excerpt}</span> : null}
-                      <span className="note-file">{source.filename}</span>
+                    <span aria-hidden="true" className="source-num">
+                      {index + 1}
+                    </span>
+                    <span className="source-text">
+                      <span className="source-title">{name}</span>
+                      <span className="source-meta">
+                        <FileText aria-hidden="true" size={11} />
+                        <span className="source-file">{source.filename}</span>
+                        {pages ? <span className="source-page">{pages.replace(/^Pages? /, "p. ")}</span> : null}
+                      </span>
                     </span>
                   </button>
                 </li>
               );
             })}
+            {sources.length > NOTES_SHOWN ? (
+              <li>
+                <button className="source-chip is-more" type="button" onClick={() => setAllNotes((value) => !value)}>
+                  {allNotes ? "Show fewer" : `+${sources.length - NOTES_SHOWN} more`}
+                </button>
+              </li>
+            ) : null}
           </ol>
-          {sources.length > NOTES_SHOWN ? (
-            <button className="notes-more" type="button" onClick={() => setAllNotes((value) => !value)}>
-              {allNotes ? "Show fewer" : `Show ${sources.length - NOTES_SHOWN} more`}
-            </button>
+        </section>
+      ) : null}
+
+      {showFooter ? (
+        <div className="answer-foot">
+          {message.serverId ? (
+            <div className="answer-actions">
+              <button
+                aria-label="Copy answer"
+                className={`icon-btn small ${copied ? "is-done" : ""}`}
+                title={copied ? "Copied" : "Copy answer"}
+                type="button"
+                onClick={() => void copyAnswer()}
+              >
+                {copied ? <Check size={15} /> : <Copy size={15} />}
+                <span aria-live="polite" className="sr-only">
+                  {copied ? "Copied" : ""}
+                </span>
+              </button>
+              <button
+                aria-label="Helpful"
+                aria-pressed={message.rating === 1}
+                className="icon-btn small"
+                title="Helpful"
+                type="button"
+                onClick={() => rate(1)}
+              >
+                <ThumbsUp size={15} />
+              </button>
+              <button
+                aria-label="Not helpful"
+                aria-pressed={message.rating === -1}
+                className="icon-btn small is-negative"
+                title="Not helpful"
+                type="button"
+                onClick={() => rate(-1)}
+              >
+                <ThumbsDown size={15} />
+              </button>
+            </div>
           ) : null}
-        </aside>
+          {message.verification ? <VerificationBadge verification={message.verification} /> : null}
+        </div>
+      ) : null}
+
+      {askingWhy ? (
+        <form
+          className="feedback-form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            onRate?.(message, -1, comment);
+            setAskingWhy(false);
+            setComment("");
+          }}
+        >
+          <label className="sr-only" htmlFor={`why-${message.id}`}>
+            What was wrong with this answer
+          </label>
+          <input
+            autoFocus
+            id={`why-${message.id}`}
+            maxLength={2000}
+            placeholder="What was wrong? (optional)"
+            value={comment}
+            onChange={(event) => setComment(event.target.value)}
+          />
+          <button className="btn primary small" type="submit">
+            Send
+          </button>
+        </form>
       ) : null}
     </article>
   );
@@ -226,7 +262,7 @@ function VerificationBadge({ verification }: { verification: Verification }) {
   const [open, setOpen] = useState(false);
 
   if (verification.quotes_total === 0 && verification.ungrounded_pages.length === 0) {
-    return <span />;
+    return null;
   }
 
   const allGood = verification.status === "verified";

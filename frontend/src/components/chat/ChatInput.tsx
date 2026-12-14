@@ -1,4 +1,4 @@
-import { ArrowUp, BookOpen, Loader2, MessageSquareText, Scale, Square } from "lucide-react";
+import { ArrowUp, ChevronDown, FileText, Library, Loader2, MessageSquareText, Scale, Square } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
 
 import type { ChatMode } from "../../types/api";
@@ -58,10 +58,18 @@ export default function ChatInput({
 
   const grouped = scopeOptions.filter((option) => option.group);
   const groupName = grouped[0]?.group;
+  const current = scopeOptions.find((option) => option.value === scope);
+  const oneDocument = Boolean(scope?.startsWith("doc:"));
 
   return (
     <footer className="composer-wrap">
-      <div className={`composer ${mode === "dispute" ? "is-dispute" : ""}`}>
+      <div
+        className={`composer ${mode === "dispute" ? "is-dispute" : ""}`}
+        onClick={(event) => {
+          // A click on the card's padding still lands in the text box.
+          if (event.target === event.currentTarget) fieldRef.current?.focus();
+        }}
+      >
         <label className="sr-only" htmlFor="kh-question">
           Your question
         </label>
@@ -71,7 +79,7 @@ export default function ChatInput({
           placeholder={
             mode === "dispute"
               ? "Describe the dispute: who claims what, and under which rule"
-              : "Ask about the rules, for example who can grant leave of absence"
+              : "Ask about the rules and regulations"
           }
           ref={fieldRef}
           rows={mode === "dispute" ? 3 : 1}
@@ -86,32 +94,38 @@ export default function ChatInput({
         />
 
         <div className="composer-bar">
-          <div aria-label="Answer style" className="segmented" role="radiogroup">
+          <div aria-label="Answer style" className="mode-pick" role="radiogroup">
             <button
               aria-checked={mode === "answer"}
+              aria-label="Answer"
               role="radio"
               title="A direct answer with the operative provision quoted"
               type="button"
               onClick={() => onModeChange("answer")}
             >
               <MessageSquareText aria-hidden="true" size={14} />
-              Answer
+              <span>Answer</span>
             </button>
             <button
               aria-checked={mode === "dispute"}
+              aria-label="Dispute analysis"
               role="radio"
               title="Reads more of the documents and sets out every relevant provision, any conflicts, and each side's position"
               type="button"
               onClick={() => onModeChange("dispute")}
             >
               <Scale aria-hidden="true" size={14} />
-              Dispute analysis
+              <span>Dispute analysis</span>
             </button>
           </div>
 
           {onScopeChange && scopeOptions.length > 0 ? (
-            <label className="scope-pick" title="Which documents the next question searches">
-              <BookOpen aria-hidden="true" size={14} />
+            <label className={`scope-pick ${oneDocument ? "is-narrowed" : ""}`} title="Which documents the next question searches">
+              {oneDocument ? <FileText aria-hidden="true" size={14} /> : <Library aria-hidden="true" size={14} />}
+              <span aria-hidden="true" className="scope-pick-text">
+                {current?.label ?? "All documents"}
+              </span>
+              <ChevronDown aria-hidden="true" className="scope-pick-chevron" size={13} />
               <span className="sr-only">Search in</span>
               <select value={scope} onChange={(event) => onScopeChange(event.target.value)}>
                 {scopeOptions
@@ -134,28 +148,27 @@ export default function ChatInput({
             </label>
           ) : null}
 
-          <span className="composer-hint" aria-hidden="true">
-            Shift + Enter for a new line
-          </span>
-
           {isSending && onStop ? (
             <button aria-label="Stop answering" className="send-btn is-stop" title="Stop" type="button" onClick={onStop}>
-              <Square fill="currentColor" size={12} />
+              <Square fill="currentColor" size={11} />
             </button>
           ) : (
             <button
               aria-label="Send message"
               className="send-btn"
               disabled={disabled || isSending || value.trim().length === 0}
-              title="Send"
+              title="Send (Enter)"
               type="button"
               onClick={submitMessage}
             >
-              {isSending ? <Loader2 className="spin" size={17} /> : <ArrowUp size={17} strokeWidth={2.4} />}
+              {isSending ? <Loader2 className="spin" size={16} /> : <ArrowUp size={17} strokeWidth={2.3} />}
             </button>
           )}
         </div>
       </div>
+      <p className="composer-note">
+        Answers can contain mistakes. Check the quoted provision before you rely on it.
+      </p>
     </footer>
   );
 }

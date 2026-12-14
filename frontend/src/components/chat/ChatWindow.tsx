@@ -1,5 +1,6 @@
-import { BookOpen, CornerDownLeft, FileDown, History, Plus, Scale } from "lucide-react";
+import { CalendarCheck, ChevronDown, Download, FileText, Gavel, Library, UserCheck } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { ReactNode } from "react";
 
 import {
   conversationExportUrl,
@@ -21,6 +22,7 @@ import ChatInput from "./ChatInput";
 import type { ScopeOption } from "./ChatInput";
 import ChatMessage from "./ChatMessage";
 import SourceViewer from "./SourceViewer";
+import Thinking from "./Thinking";
 
 interface ChatWindowProps {
   activeDocumentId: string | null;
@@ -32,7 +34,8 @@ interface ChatWindowProps {
   initialConversationId: string | null;
   onConversationSaved: (id: string) => void;
   onNewChat: () => void;
-  onShowHistory?: () => void;
+  /** Used in the greeting. */
+  userName?: string | null;
   /** Documents that finished indexing, for the empty state. */
   readyCount?: number;
   onOpenLibrary?: () => void;
@@ -44,9 +47,21 @@ interface ChatWindowProps {
 const modeStorageKey = "knowledgehub.chatMode";
 
 const suggestions = [
-  "What is the minimum attendance required to sit for the end-term examination?",
-  "Who has the power to grant leave of absence to a student?",
-  "What is the procedure for appealing against a disciplinary decision?",
+  {
+    label: "Minimum attendance required for exams",
+    question: "What is the minimum attendance required to sit for the end-term examination?",
+    icon: CalendarCheck,
+  },
+  {
+    label: "Who can grant leave of absence",
+    question: "Who has the power to grant leave of absence to a student?",
+    icon: UserCheck,
+  },
+  {
+    label: "Appealing a disciplinary decision",
+    question: "What is the procedure for appealing against a disciplinary decision?",
+    icon: Gavel,
+  },
 ];
 
 export default function ChatWindow({
@@ -56,8 +71,7 @@ export default function ChatWindow({
   retrievalScope,
   initialConversationId,
   onConversationSaved,
-  onNewChat,
-  onShowHistory,
+  userName,
   readyCount,
   onOpenLibrary,
   onScopeChange,
@@ -326,113 +340,95 @@ export default function ChatWindow({
       ? `Searching the ${sessionDocuments.length} document${sessionDocuments.length === 1 ? "" : "s"} uploaded from this browser`
       : `Searching all ${readyDocuments.length} document${readyDocuments.length === 1 ? "" : "s"} in the library`;
 
+  const showEmpty = isEmpty && !isLoading;
+
+  const composer = (
+    <ChatInput
+      disabled={isLoading}
+      isSending={isSending}
+      mode={mode}
+      scope={scopeValue}
+      scopeOptions={scopeOptions}
+      onModeChange={setMode}
+      onScopeChange={onScopeChange && onSelectDocument ? changeScope : undefined}
+      onStop={() => abortRef.current?.abort()}
+      onSubmit={(message) => void handleSubmit(message)}
+    />
+  );
+
   return (
-    <div className={`ask ${isEmpty && !isLoading ? "is-empty" : ""}`}>
-      {isEmpty && !isLoading ? null : (
-        <header className="ask-bar">
-          <div className="ask-bar-title">
+    <div className={`ask ${showEmpty ? "is-empty" : ""} ${openSource ? "has-viewer" : ""}`}>
+      <div className="ask-main">
+        {showEmpty ? null : (
+          <header className="ask-bar">
             {/* The first question already heads the page, so the title
-                shows here only once it says something different, such as
-                after a rename. */}
-            <h1 className={title === firstQuestion ? "sr-only" : undefined} title={title}>
+                shows here once it says something different, such as after
+                a rename or once the server names the chat. */}
+            <h1 className="ask-title" title={title}>
               {title}
             </h1>
-            <p>
-              <BookOpen aria-hidden="true" size={14} />
-              <span>{scopeText}</span>
-            </p>
-          </div>
 
-          <div className="ask-bar-actions">
-            {onShowHistory ? (
-              <button className="btn ghost only-narrow" type="button" onClick={onShowHistory}>
-                <History aria-hidden="true" size={15} />
-                History
-              </button>
-            ) : null}
+            <div className="ask-bar-actions">
+              {activeDocument ? (
+                <span className="ask-scope" title={scopeText}>
+                  <FileText aria-hidden="true" size={13} />
+                  <span>{activeDocument.original_filename}</span>
+                </span>
+              ) : null}
+              {conversationId ? <DownloadMenu conversationId={conversationId} /> : null}
+            </div>
+          </header>
+        )}
 
-            {conversationId ? (
-              <div className="export" role="group" aria-label="Download this conversation">
-                <a className="btn ghost" href={conversationExportUrl(conversationId, "docx")} title="Download as a Word document">
-                  <FileDown aria-hidden="true" size={15} />
-                  Word
-                </a>
-                <a className="btn ghost" href={conversationExportUrl(conversationId, "md")} title="Download as Markdown">
-                  Markdown
-                </a>
+        <div className="ask-scroll" ref={boxRef}>
+          <div className="ask-column">
+            {isLoading ? (
+              <div aria-label="Opening the conversation" className="skeleton" role="status">
+                <span />
+                <span />
+                <span />
               </div>
             ) : null}
 
-            <button className="btn" disabled={isSending} type="button" onClick={onNewChat}>
-              <Plus aria-hidden="true" size={15} />
-              New chat
-            </button>
-          </div>
-        </header>
-      )}
+            {showEmpty ? (
+              <Welcome
+                composer={composer}
+                documents={readyDocuments}
+                readyCount={readyCount ?? readyDocuments.length}
+                userName={userName}
+                onAsk={(question) => void handleSubmit(question)}
+                onOpenLibrary={onOpenLibrary}
+              />
+            ) : null}
 
-      <div className="ask-scroll" ref={boxRef}>
-        <div className="ask-column">
-          {isLoading ? (
-            <div aria-label="Opening the conversation" className="skeleton" role="status">
-              <span />
-              <span />
-              <span />
-            </div>
-          ) : null}
+            {messages.map((message) => (
+              <ChatMessage
+                isStreaming={message.id === streamingId}
+                key={message.id}
+                pendingText={stage}
+                message={message}
+                onOpenSource={setOpenSource}
+                onRate={(rated, rating, comment) => void handleRate(rated, rating, comment)}
+              />
+            ))}
 
-          {isEmpty && !isLoading ? (
-            <EmptyState
-              documents={readyDocuments}
-              readyCount={readyCount ?? readyDocuments.length}
-              scopeText={scopeText}
-              onAsk={(question) => void handleSubmit(question)}
-              onOpenLibrary={onOpenLibrary}
-            />
-          ) : null}
-
-          {messages.map((message) => (
-            <ChatMessage
-              isStreaming={message.id === streamingId}
-              key={message.id}
-              pendingText={stage}
-              message={message}
-              onOpenSource={setOpenSource}
-              onRate={(rated, rating, comment) => void handleRate(rated, rating, comment)}
-            />
-          ))}
-
-          {isSending && streamingId === null ? (
-            <div className="answer is-pending" role="status">
-              <div className="answer-body">
-                <div className="pending">
-                  <span aria-hidden="true" className="pending-bar" />
-                  <p>{stage}</p>
-                </div>
+            {isSending && streamingId === null ? (
+              <div className="answer is-pending">
+                <Thinking text={stage} />
               </div>
-            </div>
-          ) : null}
+            ) : null}
 
-          {error ? (
-            <p className="ask-error" role="alert">
-              {error}
-            </p>
-          ) : null}
-          <div className="ask-end" ref={scrollRef} />
+            {error ? (
+              <p className="ask-error" role="alert">
+                {error}
+              </p>
+            ) : null}
+            <div className="ask-end" ref={scrollRef} />
+          </div>
         </div>
-      </div>
 
-      <ChatInput
-        disabled={isLoading}
-        isSending={isSending}
-        mode={mode}
-        scope={scopeValue}
-        scopeOptions={scopeOptions}
-        onModeChange={setMode}
-        onScopeChange={onScopeChange && onSelectDocument ? changeScope : undefined}
-        onStop={() => abortRef.current?.abort()}
-        onSubmit={(message) => void handleSubmit(message)}
-      />
+        {showEmpty ? null : <div className="ask-dock">{composer}</div>}
+      </div>
 
       {openSource ? (
         <SourceViewer
@@ -445,71 +441,137 @@ export default function ChatWindow({
   );
 }
 
-interface EmptyStateProps {
+function DownloadMenu({ conversationId }: { conversationId: string }) {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+
+    function onPointer(event: PointerEvent) {
+      if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
+    }
+
+    function onKey(event: KeyboardEvent) {
+      if (event.key === "Escape") setOpen(false);
+    }
+
+    document.addEventListener("pointerdown", onPointer);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onPointer);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  return (
+    <div className="menu-wrap" ref={rootRef}>
+      <button
+        aria-expanded={open}
+        aria-haspopup="true"
+        className="btn ghost small"
+        title="Download this conversation"
+        type="button"
+        onClick={() => setOpen((value) => !value)}
+      >
+        <Download aria-hidden="true" size={15} />
+        <span className="hide-narrow">Download</span>
+        <ChevronDown aria-hidden="true" className="hide-narrow" size={14} />
+      </button>
+      <div aria-label="Download this conversation" className="menu is-right" hidden={!open} role="group">
+        <a
+          className="menu-item"
+          href={conversationExportUrl(conversationId, "docx")}
+          title="Download as a Word document"
+          onClick={() => setOpen(false)}
+        >
+          <span className="file-tile is-docx" aria-hidden="true">
+            W
+          </span>
+          <span className="menu-item-text">
+            <strong>Word document</strong>
+            <span>For printing or filing</span>
+          </span>
+        </a>
+        <a
+          className="menu-item"
+          href={conversationExportUrl(conversationId, "md")}
+          title="Download as Markdown"
+          onClick={() => setOpen(false)}
+        >
+          <span className="file-tile is-md" aria-hidden="true">
+            M
+          </span>
+          <span className="menu-item-text">
+            <strong>Markdown</strong>
+            <span>Plain text with formatting</span>
+          </span>
+        </a>
+      </div>
+    </div>
+  );
+}
+
+function greeting(): string {
+  const hour = new Date().getHours();
+  if (hour < 12) return "Good morning";
+  if (hour < 17) return "Good afternoon";
+  return "Good evening";
+}
+
+interface WelcomeProps {
+  composer: ReactNode;
   documents: DocumentRecord[];
   readyCount: number;
-  scopeText: string;
+  userName?: string | null;
   onAsk: (question: string) => void;
   onOpenLibrary?: () => void;
 }
 
-function EmptyState({ documents, readyCount, scopeText, onAsk, onOpenLibrary }: EmptyStateProps) {
+function Welcome({ composer, documents, readyCount, userName, onAsk, onOpenLibrary }: WelcomeProps) {
   const pages = documents.reduce((total, document) => total + (document.page_count ?? 0), 0);
+  const firstName = userName && userName.toLowerCase() !== "admin" ? userName.split(/\s+/)[0] : null;
 
   return (
-    <section className="empty">
-      <div className="empty-main">
-        <h1>What do the rules say?</h1>
-        <p className="empty-lede">
-          Ask in plain words. Every answer quotes the provision it rests on, names the section and page, and is
-          checked word for word against the documents.
-        </p>
-
-        <h2 className="empty-label">Try one of these</h2>
-        <ul className="prompts">
-          {suggestions.map((suggestion) => (
-            <li key={suggestion}>
-              <button type="button" onClick={() => onAsk(suggestion)}>
-                <span>{suggestion}</span>
-                <CornerDownLeft aria-hidden="true" size={15} />
-              </button>
-            </li>
-          ))}
-        </ul>
-
-        <p className="empty-tip">
-          <Scale aria-hidden="true" size={15} />
-          <span>
-            For a disagreement, choose <strong>Dispute analysis</strong> below. It gathers every relevant provision,
-            points out conflicts and sets out each side&apos;s position.
-          </span>
-        </p>
+    <section className="welcome">
+      <div className="welcome-head">
+        <img alt="" className="welcome-mark" src="/ipu-logo.png" />
+        <h1>
+          {greeting()}
+          {firstName ? `, ${firstName}` : ""}
+        </h1>
+        <p>Ask about the university&apos;s rules. Every answer quotes the provision it rests on, with its section and page.</p>
       </div>
 
-      <aside aria-label="Library" className="empty-side">
-        <h2 className="notes-head">
-          In the library <span>{readyCount}</span>
-        </h2>
-        {documents.length === 0 ? (
-          <p className="empty-none">No documents are ready yet. Add the rule books in the library to start asking.</p>
+      {composer}
+
+      <ul aria-label="Example questions" className="chips">
+        {suggestions.map(({ label, question, icon: Icon }) => (
+          <li key={label}>
+            <button title={question} type="button" onClick={() => onAsk(question)}>
+              <Icon aria-hidden="true" size={15} />
+              {label}
+            </button>
+          </li>
+        ))}
+      </ul>
+
+      <p className="welcome-library">
+        <Library aria-hidden="true" size={14} />
+        {readyCount === 0 ? (
+          <span>No documents are ready yet. Add the rule books in the library to start asking.</span>
         ) : (
-          <ul className="shelf">
-            {documents.slice(0, 6).map((document) => (
-              <li key={document.id}>
-                <BookOpen aria-hidden="true" size={14} />
-                <span className="shelf-name">{document.original_filename}</span>
-                {document.page_count ? <span className="shelf-pages">{document.page_count} pp.</span> : null}
-              </li>
-            ))}
-          </ul>
+          <span>
+            Answers come from {readyCount} document{readyCount === 1 ? "" : "s"}
+            {pages > 0 ? `, ${pages.toLocaleString()} pages in all` : ""}.
+          </span>
         )}
-        {pages > 0 ? <p className="shelf-sum">{pages} pages in all. {scopeText}.</p> : null}
         {onOpenLibrary ? (
-          <button className="btn ghost shelf-link" type="button" onClick={onOpenLibrary}>
-            Open the library
+          <button className="link-btn" type="button" onClick={onOpenLibrary}>
+            Open library
           </button>
         ) : null}
-      </aside>
+      </p>
     </section>
   );
 }
