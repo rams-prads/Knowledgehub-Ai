@@ -171,8 +171,10 @@ async def lifespan(app: FastAPI):
     finally:
         db.close()
 
-    if not settings.GEMINI_API_KEY:
-        logger.warning("GEMINI_API_KEY is not set: search works, chat answers will not.")
+    if not settings.GEMINI_API_KEY and not settings.GROQ_API_KEY:
+        logger.warning("No AI model key is set (GEMINI_API_KEY or GROQ_API_KEY): search works, chat answers will not.")
+    elif not settings.GEMINI_API_KEY:
+        logger.warning("GEMINI_API_KEY is not set: answers will come from Groq only.")
 
     yield
 
