@@ -106,6 +106,37 @@ def ensure_admin(db) -> None:
         logger.error("Could not create the admin account: %s", error)
 
 
+def mark_stuck_documents(db) -> int:
+    # A server restart kills in-flight background ingestion — mark any
+    # documents stuck in "processing" as failed so the UI doesn't spin
+    # forever. With several instances (serverless), another one may be
+    # indexing right now, so only count documents that have been
+    # processing for longer than any request can run.
+    stuck_query = db.query(Document).filter(Document.status == "processing")
+
+    if settings.PROCESS_INLINE:
+        # Inline indexing runs over several requests: a document that
+        # already has its sections saved is resumed by the library page
+        # (POST /documents/{id}/continue), so it is not stuck. Only one
+        # that never got past reading the file, long ago, is.
+        has_chunks = db.query(Chunk.id).filter(Chunk.document_id == Document.id).exists()
+        stuck_query = stuck_query.filter(
+            Document.uploaded_at < datetime.utcnow() - timedelta(minutes=15),
+            ~has_chunks,
+        )
+
+    stuck = stuck_query.all()
+
+    for document in stuck:
+        document.status = "failed"
+        document.error_message = "Processing interrupted by server restart. Use Re-index to try again."
+
+    if stuck:
+        db.commit()
+
+    return len(stuck)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
 
@@ -129,26 +160,7 @@ async def lifespan(app: FastAPI):
         check_vector_dimension(db, embedding_service.dimension)
         ensure_admin(db)
 
-        # A server restart kills in-flight background ingestion — mark any
-        # documents stuck in "processing" as failed so the UI doesn't spin
-        # forever. With several instances (serverless), another one may be
-        # indexing right now, so only count documents that have been
-        # processing for longer than any request can run.
-        stuck_query = db.query(Document).filter(Document.status == "processing")
-
-        if settings.PROCESS_INLINE:
-            stuck_query = stuck_query.filter(
-                Document.uploaded_at < datetime.utcnow() - timedelta(minutes=15)
-            )
-
-        stuck = stuck_query.all()
-
-        for document in stuck:
-            document.status = "failed"
-            document.error_message = "Processing interrupted by server restart. Use Re-index to try again."
-
-        if stuck:
-            db.commit()
+        mark_stuck_documents(db)
 
         if settings.AUTH_ENABLED and db.query(User).count() == 0:
             logger.warning(
