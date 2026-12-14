@@ -424,3 +424,35 @@ def test_inline_processing_returns_finished_documents(client, tmp_path, monkeypa
 
     assert document["status"] == "ready"
     assert document["chunk_count"] >= 4
+
+
+def test_long_book_is_indexed_over_several_requests(client, tmp_path, monkeypatch):
+    """On a serverless host one request stops after a time budget; the
+    browser calls /continue until the document is ready."""
+
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "PROCESS_INLINE", True)
+    monkeypatch.setattr(settings, "INDEX_TIME_BUDGET_SECONDS", 0)
+    monkeypatch.setattr(settings, "EMBED_BATCH_SIZE", 2)
+
+    book = tmp_path / "book.txt"
+    book.write_text("\n\n".join(
+        f"Section {n}. Rule {n}\nThe rule number {n} applies to every student in every term."
+        for n in range(1, 8)
+    ))
+
+    first = upload(client, book, content_type="text/plain")
+    assert first["status"] == "processing"
+    assert first["chunk_count"] >= 7
+    assert first["indexed_count"] == 2
+
+    for _ in range(20):
+        state = client.post(f"/api/documents/{first['id']}/continue").json()
+        if state["status"] == "ready":
+            break
+
+    assert state["status"] == "ready"
+    assert state["chunk_count"] == first["chunk_count"]
+    assert state["indexed_count"] == state["chunk_count"]
+    assert client.post("/api/search", json={"query": "rule number 5"}).json()

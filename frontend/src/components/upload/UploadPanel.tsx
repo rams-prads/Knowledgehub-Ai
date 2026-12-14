@@ -411,7 +411,7 @@ function DocumentCard({ canManage, document, isSelected, onSelect, onChanged, on
           </strong>
         )}
         <span className="doc-meta">
-          {isProcessing ? "Indexing now. This takes a minute for a long book." : isFailed ? "Indexing failed" : details.join(", ") || document.status}
+          {isProcessing ? indexingProgress(document) : isFailed ? "Indexing failed" : details.join(", ") || document.status}
         </span>
 
         {isFailed && document.error_message ? <p className="doc-note is-bad">{document.error_message}</p> : null}
@@ -542,4 +542,13 @@ function DocumentCard({ canManage, document, isSelected, onSelect, onChanged, on
       ) : null}
     </li>
   );
+}
+
+function indexingProgress(document: DocumentRecord): string {
+  const total = document.chunk_count ?? 0;
+  const done = document.indexed_count ?? 0;
+  if (total > 0) {
+    return `Indexing now: ${done.toLocaleString()} of ${total.toLocaleString()} sections done. A long book takes a few minutes; keep this page open.`;
+  }
+  return "Reading the file. A long book takes a few minutes; keep this page open.";
 }

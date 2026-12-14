@@ -101,6 +101,10 @@ class Settings(BaseSettings):
     # Index an upload inside the upload request instead of after it. Needed
     # on serverless hosts, which stop work once a response is sent.
     PROCESS_INLINE: bool = False
+    # With PROCESS_INLINE, how long one request may spend indexing before it
+    # returns and lets the browser ask it to carry on (Vercel stops a
+    # request at 300 s; the model download on a cold start counts too).
+    INDEX_TIME_BUDGET_SECONDS: float = 200
     # Large files are sent in parts of this size (serverless hosts cap a
     # request body at about 4.5 MB).
     UPLOAD_PART_MB: float = 3.5

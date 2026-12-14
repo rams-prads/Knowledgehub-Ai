@@ -8,11 +8,27 @@ HEADING_RE = re.compile(
     r"^[ \t]*(?:"
     r"(?:CHAPTER|ARTICLE|PART|SCHEDULE|APPENDIX|ANNEXURE)\s+(?:[IVXLCDM]+|\d+[A-Z]?|[A-Z])\b(?:\s*(?:[-:–—.]|[A-Z0-9])[^\n]{0,80})?"
     r"|(?:STATUTES?|ORDINANCES?|ACTS?|REGULATIONS?)\b(?:\s*(?:[-:–—.]|[A-Z0-9])[^\n]{0,80})?"
-    r"|(?:Statute|Ordinance|Section|Regulation|Rule|Clause)\s+\d+[A-Za-z]?(?:[.\-]\d+)*(?:\s*\([a-z0-9]+\))?(?:[.:]\s*[^\n]{0,100})?"
+    r"|(?:Statute|Ordinance|Section|Regulation|Rule|Clause)\s+\d+[A-Za-z]?(?:[.\-]\d+)*(?:\s*\([A-Za-z0-9]+\))?(?:[.:]\s*[^\n]{0,100})?"
     r"|\d{1,3}\.\s+[A-Z][^\n]{2,110}"
     r")\s*$",
     re.MULTILINE,
 )
+
+# Headings that open a whole instrument or part (an Ordinance, a Statute,
+# a Chapter). Numbered clauses under them ("9. Attendance") repeat from
+# one ordinance to the next, so their titles carry this parent.
+# Only whole instruments are parents; a Chapter or Part inside one
+# restarts the clause count but keeps the instrument's name.
+TOP_LEVEL_RE = re.compile(
+    r"^(?:CHAPTER|ARTICLE|PART|SCHEDULE|APPENDIX|ANNEXURE|STATUTES?|ORDINANCES?|ACTS?|REGULATIONS?"
+    r"|Statute|Ordinance|Regulation)\b",
+)
+INSTRUMENT_RE = re.compile(
+    r"^(?:STATUTES?|ORDINANCES?|ACTS?|REGULATIONS?|Statute|Ordinance|Regulation)\b",
+)
+
+TITLE_JOIN = " \u203a "  # " › "
+MAX_PARENT_CHARS = 90
 
 
 class ChunkingService:
@@ -182,7 +198,7 @@ class ChunkingService:
 
     def _split_sections(self, text: str) -> list[dict]:
 
-        matches = list(HEADING_RE.finditer(text))
+        matches = self._heading_matches(text)
 
         sections = []
 
@@ -199,6 +215,8 @@ class ChunkingService:
                 }
             )
 
+        parent = None
+
         for i, match in enumerate(matches):
 
             end = (
@@ -207,15 +225,116 @@ class ChunkingService:
                 else len(text)
             )
 
+            title = self._clean_title(match.group())
+
+            if INSTRUMENT_RE.match(title):
+                parent = self._short_parent(title)
+                section_title = title
+
+            elif TOP_LEVEL_RE.match(title):
+                section_title = title
+
+            elif parent:
+                section_title = f"{parent}{TITLE_JOIN}{title}"
+
+            else:
+                section_title = title
+
             sections.append(
                 {
                     "start": match.start(),
                     "end": end,
-                    "section_title": match.group().strip()[:300],
+                    "section_title": section_title[:300],
                 }
             )
 
         return sections
+
+    CLAUSE_NUMBER_RE = re.compile(r"^\s*(\d{1,3})\.\s")
+    MAX_CLAUSE_JUMP = 5
+
+    def _heading_matches(self, text: str) -> list:
+        """Heading lines, minus look-alikes: a cross-reference that
+        continues a sentence, and a numbered list item inside a clause
+        ("1. Who are detained..." under clause 11). Numbered clauses
+        under one parent count up, so a number that goes back down, or
+        jumps far ahead, is a list item or a table row."""
+
+        matches = []
+        last_clause = 0
+
+        for match in HEADING_RE.finditer(text):
+
+            if self._continues_sentence(text, match.start()):
+                continue
+
+            title = self._clean_title(match.group())
+
+            if TOP_LEVEL_RE.match(title):
+                last_clause = 0
+                matches.append(match)
+                continue
+
+            number = self.CLAUSE_NUMBER_RE.match(title)
+
+            if number:
+                value = int(number.group(1))
+
+                # The first clause under a heading may start anywhere
+                # (an extract can begin mid-instrument).
+                if last_clause and not last_clause < value <= last_clause + self.MAX_CLAUSE_JUMP:
+                    continue
+
+                last_clause = value
+
+            matches.append(match)
+
+        return matches
+
+    @staticmethod
+    def _clean_title(raw: str) -> str:
+        """One line, single spaces, no trailing colon or dash."""
+
+        title = " ".join(raw.split())
+
+        return title.rstrip(" :-–—")
+
+    @staticmethod
+    def _short_parent(title: str) -> str:
+
+        if len(title) <= MAX_PARENT_CHARS:
+            return title
+
+        cut = title[:MAX_PARENT_CHARS].rsplit(" ", 1)[0]
+
+        return cut.rstrip(" ,;:-") + "..."
+
+    @staticmethod
+    def _continues_sentence(text: str, start: int) -> bool:
+        """True when the heading-like line is really the middle of a
+        sentence: the line just above it (no blank line between) is body
+        prose that stops without closing punctuation, as in
+        "...as defined in\nOrdinance 35. Wherever the term BOS is used"."""
+
+        if start == 0:
+            return False
+
+        above_end = start - 1  # the newline before the match
+
+        if above_end <= 0:
+            return False
+
+        above_start = text.rfind("\n", 0, above_end) + 1
+        above = text[above_start:above_end].rstrip()
+
+        if not above:
+            return False
+
+        # A heading right above (a wrapped title) is not prose.
+        if HEADING_RE.fullmatch(above):
+            return False
+
+        return len(above) >= 40 and (above[-1].isalpha() or above[-1] == ",")
 
     def _split_oversized(self, section_text: str, section_title: str | None):
         """Yield (offset_in_section, chunk_text) pieces.

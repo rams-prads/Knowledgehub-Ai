@@ -84,3 +84,74 @@ def test_section_spanning_pages_reports_the_range():
 
 def test_empty_document_yields_no_chunks():
     assert ChunkingService().chunk_pages([{"page_number": 1, "text": "   "}]) == []
+
+
+ORD_BODY = (
+    "A student shall be required to have a minimum attendance of 75% in the "
+    "aggregate of all the courses taken together in an academic year.\n"
+) * 2
+
+
+def test_clause_titles_name_their_ordinance():
+    text = (
+        "Ordinance 10: Conduct and Evaluation of Examinations\n"
+        f"9. Attendance\n{ORD_BODY}"
+        "Ordinance 11: Semester System\n"
+        f"9. Attendance\n{ORD_BODY}"
+    )
+
+    chunks = ChunkingService().chunk_pages([{"page_number": 151, "text": text}])
+    titles = [chunk["section_title"] for chunk in chunks]
+
+    assert "Ordinance 10: Conduct and Evaluation of Examinations › 9. Attendance" in titles
+    assert "Ordinance 11: Semester System › 9. Attendance" in titles
+
+
+def test_cross_reference_inside_a_sentence_is_not_a_heading():
+    text = (
+        "Ordinance 12: Doctor of Philosophy\n"
+        f"5. Steering Committee\n{ORD_BODY}"
+        "Furthermore, the constitution of the Steering Committee shall be as defined in\n"
+        "Ordinance 35. Wherever the term BOS is used in this Ordinance, hereafter, it\n"
+        "should be read as Steering Committee.\n"
+    )
+
+    chunks = ChunkingService().chunk_pages([{"page_number": 1, "text": text}])
+    titles = {chunk["section_title"] for chunk in chunks}
+
+    assert not any(title.startswith("Ordinance 35") for title in titles)
+    assert "Ordinance 12: Doctor of Philosophy › 5. Steering Committee" in titles
+
+
+def test_numbered_list_items_do_not_replace_the_clause():
+    text = (
+        "ORDINANCE 10 :\n"
+        f"11. Criteria for Passing Courses\n{ORD_BODY}"
+        "Academic break shall be applicable only to students-\n\n"
+        "1. Who are detained due to shortage of attendance.\n"
+        "2. Who do not attain the required credits for promotion.\n"
+        f"{ORD_BODY}"
+        f"12. Unfair Means\n{ORD_BODY}"
+    )
+
+    chunks = ChunkingService().chunk_pages([{"page_number": 9, "text": text}])
+    titles = [chunk["section_title"] for chunk in chunks]
+
+    assert not any("Who are detained" in title for title in titles)
+    assert "ORDINANCE 10 › 12. Unfair Means" in titles
+
+
+def test_heading_titles_are_one_line():
+    text = f"ORDINANCE 10 :\n10. \nEvaluation and Examination\n{ORD_BODY}"
+
+    chunks = ChunkingService().chunk_pages([{"page_number": 5, "text": text}])
+
+    assert all("\n" not in chunk["section_title"] for chunk in chunks)
+
+
+def test_statute_with_lettered_part_is_a_heading():
+    text = f"Statute 3 (B). The Vice Chancellor.\n{ORD_BODY}"
+
+    chunks = ChunkingService().chunk_pages([{"page_number": 23, "text": text}])
+
+    assert chunks[0]["section_title"] == "Statute 3 (B). The Vice Chancellor."

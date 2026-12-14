@@ -58,3 +58,19 @@ score; set `RERANK_MIN_SCORE` in `.env` to it to tune when the app answers
 
 The unit tests live in `backend/tests` and run with `pytest` (no database or
 API key needed; database tests run when `TEST_DATABASE_URL` is set).
+
+## The GGSIPU question set
+
+`questions.ggsipu.jsonl` holds 48 questions written from the real rule books:
+the GGSIPU Act, Statutes and Ordinances compilation (.txt), the Ordinance 10
+PDF (annual system, 2015-16) and the scanned minutes of the 90th Board of
+Management meeting. Every expected phrase was checked against the page it is
+listed under. Pages are the printed page numbers for the compilation and PDF
+page numbers for the Ordinance 10 PDF.
+
+It covers plain lookups, numbers and deadlines, questions worded differently
+from the text, questions across both documents, dispute questions
+(`"mode": "dispute"`), five questions the books do not answer, and three on
+the scanned minutes (these need OCR, which is off on Vercel).
+
+    python -m eval.run --questions eval/questions.ggsipu.jsonl --answers

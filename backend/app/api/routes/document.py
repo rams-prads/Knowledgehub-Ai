@@ -41,8 +41,21 @@ def with_chunk_counts(documents: list[Document], db: Session) -> list[Document]:
         .all()
     ) if documents else {}
 
+    processing = [d.id for d in documents if d.status == "processing"]
+
+    indexed = dict(
+        db.query(Chunk.document_id, func.count(Chunk.id))
+        .filter(Chunk.document_id.in_(processing), Chunk.embedding.isnot(None))
+        .group_by(Chunk.document_id)
+        .all()
+    ) if processing else {}
+
     for document in documents:
         document.chunk_count = counts.get(document.id, 0)
+        # How far indexing has got, for the progress line in the library.
+        document.indexed_count = (
+            indexed.get(document.id, 0) if document.status == "processing" else document.chunk_count
+        )
 
     return documents
 
@@ -62,7 +75,12 @@ def schedule_processing(
             continue
 
         if settings.PROCESS_INLINE:
-            document_service.process_document(document.id, document.file_path)
+            # Stops after the time budget; the browser then calls /continue.
+            document_service.process_document(
+                document.id,
+                document.file_path,
+                time_budget=settings.INDEX_TIME_BUDGET_SECONDS,
+            )
         else:
             background_tasks.add_task(
                 document_service.process_document,
@@ -279,7 +297,10 @@ def reindex_document(
 
     document = get_document_or_404(document_id, db)
 
-    if document.status == "processing":
+    # On a serverless host nothing indexes in the background, so a
+    # "processing" document is one that a stopped request left half done
+    # and may be started over. Elsewhere a worker may still be on it.
+    if document.status == "processing" and not settings.PROCESS_INLINE:
         raise HTTPException(status_code=409, detail="This document is already being indexed")
 
     if document_service.local_file(document, db) is None:
@@ -292,12 +313,43 @@ def reindex_document(
     return with_chunk_counts([document], db)[0]
 
 
+@router.post("/{document_id}/continue", response_model=DocumentResponse, dependencies=[Depends(require_admin)])
+def continue_indexing(document_id: str, db: Session = Depends(get_db)):
+    """Carry on indexing a large document that one request could not finish
+    in time. The browser calls this until the document is ready."""
+
+    document = get_document_or_404(document_id, db)
+
+    if document.status == "processing":
+
+        has_chunks = db.query(Chunk.id).filter(Chunk.document_id == document.id).limit(1).first()
+        recent = document.uploaded_at and document.uploaded_at > datetime.utcnow() - timedelta(minutes=10)
+
+        if not has_chunks and recent:
+            # The upload request is probably still reading the file.
+            return with_chunk_counts([document], db)[0]
+
+        if document_service.local_file(document, db) is None:
+            raise HTTPException(status_code=410, detail="The original file is missing; upload it again")
+
+        document_service.process_document(
+            document.id,
+            document.file_path,
+            resume=True,
+            time_budget=settings.INDEX_TIME_BUDGET_SECONDS if settings.PROCESS_INLINE else None,
+        )
+        db.expire_all()
+        db.refresh(document)
+
+    return with_chunk_counts([document], db)[0]
+
+
 @router.delete("/{document_id}", status_code=204, dependencies=[Depends(require_admin)])
 def delete_document(document_id: str, db: Session = Depends(get_db)):
 
     document = get_document_or_404(document_id, db)
 
-    if document.status == "processing":
+    if document.status == "processing" and not settings.PROCESS_INLINE:
         raise HTTPException(status_code=409, detail="Wait for indexing to finish before deleting")
 
     document_service.delete_document(document, db)

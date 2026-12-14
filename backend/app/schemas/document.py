@@ -16,6 +16,8 @@ class DocumentResponse(BaseModel):
     file_size: int | None = None
     page_count: int | None = None
     chunk_count: int | None = None
+    # Sections already searchable (less than chunk_count while indexing).
+    indexed_count: int | None = None
     # True when the upload matched a document that was already indexed.
     duplicate: bool = False
 

@@ -18,6 +18,7 @@ from app.database.database import SessionLocal
 from app.database.vector_schema import column_dimension, create_hnsw_index, rebuild_vector_column
 from app.models.chunk import Chunk
 from app.models.document import Document  # noqa: F401 — resolves the Chunk.document relationship
+from app.services.document_service import passage_text
 from app.services.embedding_service import EmbeddingService
 
 PAGE_SIZE = 500
@@ -67,7 +68,7 @@ def main():
             if not chunks:
                 break
 
-            embeddings = embedding_service.embed_passages([chunk.text for chunk in chunks])
+            embeddings = embedding_service.embed_passages([passage_text(chunk) for chunk in chunks])
 
             for chunk, embedding in zip(chunks, embeddings):
                 chunk.embedding = embedding

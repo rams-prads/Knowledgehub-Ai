@@ -1,4 +1,5 @@
 import logging
+import re
 import unicodedata
 from pathlib import Path
 
@@ -281,4 +282,77 @@ class ParserService:
             except UnicodeDecodeError:
                 continue
 
-        return [{"page_number": None, "page_index": None, "text": self._clean_text(text)}]
+        text = self._clean_text(text.replace("\r\n", "\n").replace("\r", "\n"))
+
+        return self._split_text_pages(text)
+
+    # A line holding only a page number, as left behind when a PDF is
+    # saved as text ("151").
+    PAGE_LINE_RE = re.compile(r"^[ \t]*(\d{1,4})[ \t]*$", re.MULTILINE)
+    MIN_TEXT_PAGES = 3
+    MAX_PAGE_GAP = 3
+
+    def _split_text_pages(self, text: str) -> list[dict]:
+        """Recover printed page numbers from text saved out of a PDF.
+
+        Page numbers survive as lines holding only a number that goes up
+        by one from page to page. They count only as a rising run (so a
+        stray "2" in a list is ignored), and only when there are a few of
+        them; otherwise the file stays one unnumbered page.
+        """
+
+        lines = text.split("\n")
+        markers = []  # (line index, page number)
+
+        for index, line in enumerate(lines):
+
+            match = self.PAGE_LINE_RE.match(line)
+
+            if not match:
+                continue
+
+            number = int(match.group(1))
+            previous_blank = index == 0 or not lines[index - 1].strip()
+
+            if not markers:
+                if number <= 5 and previous_blank:
+                    markers.append((index, number))
+                continue
+
+            gap = number - markers[-1][1]
+
+            if 1 <= gap <= self.MAX_PAGE_GAP and previous_blank:
+                markers.append((index, number))
+
+        if len(markers) < self.MIN_TEXT_PAGES:
+            return [{"page_number": None, "page_index": None, "text": text}]
+
+        # Numbers at the top of each page ("1" on the first line) open
+        # their page; numbers at the bottom close it.
+        numbers_on_top = markers[0][0] <= 2
+
+        pages = []
+
+        if numbers_on_top:
+            if markers[0][0] > 0:
+                pages.append((None, lines[:markers[0][0]]))
+
+            for position, (index, number) in enumerate(markers):
+                end = markers[position + 1][0] if position + 1 < len(markers) else len(lines)
+                pages.append((number, lines[index + 1:end]))
+
+        else:
+            start = 0
+
+            for index, number in markers:
+                pages.append((number, lines[start:index]))
+                start = index + 1
+
+            if start < len(lines):
+                pages.append((markers[-1][1] + 1, lines[start:]))
+
+        return [
+            {"page_number": number, "page_index": None, "text": "\n".join(body).strip("\n")}
+            for number, body in pages
+            if "\n".join(body).strip()
+        ]
