@@ -1,4 +1,4 @@
-import { Loader2, ShieldCheck } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 
@@ -168,29 +168,30 @@ function SignInForm({ onSignedIn }: SignInFormProps) {
         <p className="auth-foot">Guru Gobind Singh Indraprastha University</p>
       </main>
 
-      <aside aria-hidden="true" className="auth-show">
+      <aside aria-label="About the campus" className="auth-show">
+        <img
+          alt="Main academic building of the Guru Gobind Singh Indraprastha University East Delhi Campus"
+          className="auth-photo"
+          decoding="async"
+          sizes="(max-width: 980px) 100vw, 55vw"
+          src="/east-delhi-campus-building.webp"
+          srcSet="/east-delhi-campus-building-900.webp 900w, /east-delhi-campus-building.webp 1090w"
+        />
         <div className="auth-show-inner">
-          <p className="auth-show-lede">
-            Ask about the rules in plain words. Every answer quotes the provision it rests on.
-          </p>
-
-          <div className="demo">
-            <p className="demo-label">Example</p>
-            <p className="demo-q">What attendance is needed to sit the end-term exam?</p>
-            <div className="demo-a">
-              <p>A student needs at least 75% attendance in each course to appear in the end-term examination.</p>
-              <blockquote>
-                &ldquo;A student shall be required to have a minimum of 75% attendance in each course to be eligible
-                to appear in the end-term examination.&rdquo;
-              </blockquote>
-              <p className="demo-cite">Ordinance 11, Attendance, p. 12</p>
-              <p className="demo-check">
-                <ShieldCheck size={14} />
-                1 of 1 quote found word for word in the documents
-              </p>
-            </div>
-          </div>
+          <p className="auth-campus">East Delhi Campus, Surajmal Vihar</p>
+          <p className="auth-school">University School of Automation and Robotics</p>
+          <p className="auth-uni">Guru Gobind Singh Indraprastha University</p>
         </div>
+        <p className="auth-credit">
+          Photo:{" "}
+          <a
+            href="https://www.shiksha.com/college/guru-gobind-singh-indraprastha-university-east-delhi-campus-surajmal-vihar-153415/gallery"
+            rel="noreferrer"
+            target="_blank"
+          >
+            Shiksha.com
+          </a>
+        </p>
       </aside>
     </div>
   );
