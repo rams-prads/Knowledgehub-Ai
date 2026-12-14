@@ -18,6 +18,8 @@ import {
 } from "lucide-react";
 import { useRef, useState } from "react";
 
+import IpuLoader from "../common/IpuLoader";
+
 import {
   deleteDocument,
   documentFileUrl,
@@ -206,9 +208,13 @@ export default function UploadPanel({
             void handleFiles(event.dataTransfer.files);
           }}
         >
-          <span aria-hidden="true" className="intake-icon">
-            {isUploading ? <Loader2 className="spin" size={18} /> : <Upload size={18} />}
-          </span>
+          {isUploading ? (
+            <IpuLoader className="intake-loader" size="sm" />
+          ) : (
+            <span aria-hidden="true" className="intake-icon">
+              <Upload size={18} />
+            </span>
+          )}
           <div className="intake-text">
             <strong>{isUploading ? "Reading and indexing..." : isDragging ? "Drop to add these files" : "Drag files here to add them"}</strong>
             <span>
@@ -362,7 +368,7 @@ function DocumentCard({ canManage, document, isSelected, onSelect, onChanged, on
     <li className={`doc ${state} ${isSelected ? "is-selected" : ""}`}>
       <span aria-hidden="true" className={`doc-icon is-${typeName.toLowerCase()}`}>
         {isProcessing ? (
-          <Loader2 className="spin" size={17} />
+          <IpuLoader size="xs" />
         ) : isFailed ? (
           <AlertCircle size={17} />
         ) : (

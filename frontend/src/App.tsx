@@ -2,6 +2,7 @@ import { Library, Menu, PanelLeft, Plus, SquarePen } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { useSession } from "./components/auth/session";
+import { preloadIpuLoader } from "./components/common/IpuLoader";
 import AccountMenu from "./components/chat/AccountMenu";
 import ChatWindow from "./components/chat/ChatWindow";
 import ConversationList from "./components/chat/ConversationList";
@@ -39,6 +40,11 @@ export default function App() {
   const [retrievalScope, setRetrievalScope] = useState<RetrievalScope>(() =>
     window.localStorage.getItem(scopeStorageKey) === "session" ? "session" : "database",
   );
+
+  useEffect(() => {
+    // Fetch the waiting animation once the app is idle, so the first question already has it.
+    preloadIpuLoader();
+  }, []);
 
   useEffect(() => {
     window.localStorage.setItem(scopeStorageKey, retrievalScope);

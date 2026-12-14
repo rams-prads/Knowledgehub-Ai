@@ -22,6 +22,7 @@ import ChatInput from "./ChatInput";
 import type { ScopeOption } from "./ChatInput";
 import ChatMessage from "./ChatMessage";
 import SourceViewer from "./SourceViewer";
+import IpuLoader from "../common/IpuLoader";
 import Thinking from "./Thinking";
 
 interface ChatWindowProps {
@@ -390,10 +391,9 @@ export default function ChatWindow({
         <div className="ask-scroll" ref={boxRef}>
           <div className="ask-column">
             {isLoading ? (
-              <div aria-label="Opening the conversation" className="skeleton" role="status">
-                <span />
-                <span />
-                <span />
+              <div className="opening" role="status">
+                <IpuLoader size="md" />
+                <span className="shimmer">Opening the conversation</span>
               </div>
             ) : null}
 
