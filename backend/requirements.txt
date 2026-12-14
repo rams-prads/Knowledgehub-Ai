@@ -1,15 +1,9 @@
 # Pinned to the versions this app is known to run on (Python 3.12).
 #
-# IMPORTANT: install torch FIRST, from the CPU index:
-#
-#     pip install torch==2.13.0 --index-url https://download.pytorch.org/whl/cpu
-#     pip install -r requirements.txt
-#
-# torch is deliberately absent from this file. sentence-transformers depends
-# on it, so installing this file on its own would resolve torch from PyPI and
-# pull the CUDA build — 2-3 GB instead of ~200 MB. The embedding model is a
-# 384-dim bge-small and never touches a GPU. Installing the CPU wheel first
-# leaves the dependency already satisfied. scripts/setup.ps1 does this for you.
+# The embedding model and the reranker run on ONNX Runtime through
+# fastembed (MODEL_RUNTIME=onnx, the default): no PyTorch, a small install,
+# and it fits a serverless host such as Vercel. To run them on PyTorch
+# instead, also install requirements-torch.txt and set MODEL_RUNTIME=torch.
 
 # Web
 fastapi==0.140.7
@@ -27,9 +21,9 @@ alembic==1.18.5
 psycopg2-binary==2.9.12
 pgvector==0.5.0
 
-# Embeddings / ML
-sentence-transformers==5.6.1
-transformers==5.14.1
+# Embeddings / ML (ONNX Runtime)
+fastembed==0.9.1
+onnxruntime==1.32.0
 huggingface_hub==1.25.1
 numpy==2.5.1
 

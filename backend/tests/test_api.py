@@ -368,3 +368,59 @@ def test_missing_file_without_database_copy_is_reported(client, rules):
 
     assert client.get(f"/api/documents/{rules['id']}/file").status_code == 404
     assert client.post(f"/api/documents/{rules['id']}/reindex").status_code == 410
+
+
+def test_upload_in_parts_rebuilds_the_file(client, tmp_path):
+    """Hosts like Vercel cap request bodies, so large files arrive in
+    pieces and are put back together on the server."""
+
+    data = make_pdf(tmp_path / "rules.pdf", PAGES).read_bytes()
+    upload_id = "ab" * 16
+    pieces = [data[i:i + 700] for i in range(0, len(data), 700)]
+
+    # Out of order, as parallel or retried requests could arrive.
+    for index in reversed(range(len(pieces))):
+        response = client.put(
+            f"/api/documents/uploads/{upload_id}/parts/{index}",
+            content=pieces[index],
+            headers={"Content-Type": "application/octet-stream"},
+        )
+        assert response.status_code == 204, response.text
+
+    response = client.post(
+        f"/api/documents/uploads/{upload_id}/complete",
+        json={"filename": "rules.pdf", "parts": len(pieces)},
+    )
+    assert response.status_code == 200, response.text
+    document = response.json()[0]
+
+    stored = client.get(f"/api/documents/{document['id']}").json()
+    assert stored["status"] == "ready"
+    assert stored["page_count"] == 4
+    assert client.get(f"/api/documents/{document['id']}/file").content == data
+
+
+def test_upload_in_parts_refuses_missing_pieces(client):
+    upload_id = "cd" * 16
+    client.put(f"/api/documents/uploads/{upload_id}/parts/1", content=b"x")
+
+    response = client.post(
+        f"/api/documents/uploads/{upload_id}/complete",
+        json={"filename": "rules.pdf", "parts": 2},
+    )
+    assert response.status_code == 400
+
+
+def test_upload_id_must_be_plain_hex(client):
+    response = client.put("/api/documents/uploads/..%2Fetc/parts/0", content=b"x")
+    assert response.status_code in (400, 404, 405)
+
+
+def test_inline_processing_returns_finished_documents(client, tmp_path, monkeypatch):
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "PROCESS_INLINE", True)
+    document = upload(client, make_pdf(tmp_path / "rules.pdf", PAGES))
+
+    assert document["status"] == "ready"
+    assert document["chunk_count"] >= 4

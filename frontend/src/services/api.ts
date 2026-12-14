@@ -75,7 +75,11 @@ export function errorMessage(error: unknown, fallback: string): string {
 
 // ------------------------------------------------------------------ documents
 
-export async function uploadDocuments(files: File[]): Promise<DocumentRecord[]> {
+/** Some hosts (Vercel) refuse request bodies over about 4.5 MB, so larger
+ *  files go up in pieces and small ones in batches under this size. */
+const UPLOAD_LIMIT = 3.5 * 1024 * 1024;
+
+async function uploadBatch(files: File[]): Promise<DocumentRecord[]> {
   const formData = new FormData();
   for (const file of files) {
     formData.append("files", file);
@@ -88,6 +92,62 @@ export async function uploadDocuments(files: File[]): Promise<DocumentRecord[]> 
   });
 
   return response.data;
+}
+
+function newUploadId(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+async function uploadInParts(file: File): Promise<DocumentRecord[]> {
+  const uploadId = newUploadId();
+  const parts = Math.ceil(file.size / UPLOAD_LIMIT);
+
+  for (let index = 0; index < parts; index += 1) {
+    const piece = file.slice(index * UPLOAD_LIMIT, (index + 1) * UPLOAD_LIMIT);
+    await api.put(`/documents/uploads/${uploadId}/parts/${index}`, piece, {
+      headers: { "Content-Type": "application/octet-stream" },
+    });
+  }
+
+  const response = await api.post<DocumentRecord[]>(`/documents/uploads/${uploadId}/complete`, {
+    filename: file.name,
+    parts,
+  });
+
+  return response.data;
+}
+
+export async function uploadDocuments(files: File[]): Promise<DocumentRecord[]> {
+  const results: DocumentRecord[] = [];
+  let batch: File[] = [];
+  let batchSize = 0;
+
+  const sendBatch = async () => {
+    if (batch.length > 0) {
+      results.push(...(await uploadBatch(batch)));
+      batch = [];
+      batchSize = 0;
+    }
+  };
+
+  for (const file of files) {
+    if (file.size > UPLOAD_LIMIT) {
+      await sendBatch();
+      results.push(...(await uploadInParts(file)));
+      continue;
+    }
+
+    if (batchSize + file.size > UPLOAD_LIMIT) {
+      await sendBatch();
+    }
+
+    batch.push(file);
+    batchSize += file.size;
+  }
+
+  await sendBatch();
+  return results;
 }
 
 export async function getDocuments(): Promise<DocumentRecord[]> {

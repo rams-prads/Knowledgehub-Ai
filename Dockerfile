@@ -4,7 +4,7 @@
 #   docker compose up --build            (with a local Postgres, see docker-compose.yml)
 #   docker build -t knowledgehub .        (on its own, with DATABASE_URL pointing elsewhere)
 #
-# Everything here is free: CPU-only torch, open models, Postgres + pgvector.
+# Everything here is free: ONNX Runtime, open models, Postgres + pgvector.
 
 # ---------------------------------------------------------------- frontend
 FROM node:22-slim AS frontend
@@ -28,14 +28,14 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
     HF_HOME=/app/models \
+    MODEL_CACHE_DIR=/app/models/fastembed \
     PORT=8000 \
     UPLOAD_DIR=/app/data/uploads \
     STORE_FILES_IN_DB=True
 
 WORKDIR /app/backend
 
-# CPU-only torch first (about 200 MB instead of 2 to 3 GB for the CUDA build).
-RUN pip install torch==2.13.0 --index-url https://download.pytorch.org/whl/cpu
+# The models run on ONNX Runtime (fastembed), so no PyTorch is needed.
 COPY backend/requirements.txt ./
 RUN pip install -r requirements.txt
 
@@ -46,8 +46,10 @@ ARG PRELOAD_MODELS=1
 ARG EMBEDDING_MODEL_NAME=BAAI/bge-small-en-v1.5
 ARG RERANKER_MODEL=BAAI/bge-reranker-base
 RUN if [ "$PRELOAD_MODELS" = "1" ]; then \
-      python -c "from sentence_transformers import SentenceTransformer, CrossEncoder; \
-SentenceTransformer('${EMBEDDING_MODEL_NAME}'); CrossEncoder('${RERANKER_MODEL}')"; \
+      python -c "from fastembed import TextEmbedding; \
+from fastembed.rerank.cross_encoder import TextCrossEncoder; \
+TextEmbedding('${EMBEDDING_MODEL_NAME}', cache_dir='/app/models/fastembed'); \
+TextCrossEncoder('${RERANKER_MODEL}', cache_dir='/app/models/fastembed')"; \
     fi
 
 COPY backend/ ./

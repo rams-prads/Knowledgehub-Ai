@@ -33,7 +33,7 @@ function Fail($message) {
 
 Step "Checking Python"
 
-# Not a style preference: torch publishes no wheels for 3.13/3.14, and the
+# The pinned packages are tested on 3.12, and the
 # stray cpython-314 .pyc files in this repo are what that failure looks like.
 # The bare `python` on PATH is often Anaconda's, so ask the py launcher for
 # 3.12 by version before falling back to it.
@@ -50,7 +50,7 @@ if (-not $python) {
 
     $onPathVersion = & $onPath -c "import sys; print('%d.%d' % sys.version_info[:2])"
     if ($onPathVersion -ne "3.12") {
-        Fail "Python 3.12 is required, found $onPathVersion at $onPath. torch has no wheels for $onPathVersion. Install 3.12: winget install Python.Python.3.12"
+        Fail "Python 3.12 is required, found $onPathVersion at $onPath. The pinned packages are tested on 3.12. Install 3.12: winget install Python.Python.3.12"
     }
     $python = $onPath
 }
@@ -59,7 +59,7 @@ $version = & $python -c "import sys; print('%d.%d' % sys.version_info[:2])"
 Write-Host "    found Python $version at $python"
 
 if ($version -ne "3.12") {
-    Fail "Python 3.12 is required, found $version. torch has no wheels for $version."
+    Fail "Python 3.12 is required, found $version. The pinned packages are tested on 3.12."
 }
 
 # --------------------------------------------------------------- Virtual env
@@ -79,14 +79,7 @@ if ($LASTEXITCODE -ne 0) { Fail "pip self-upgrade failed" }
 
 # ------------------------------------------------------------------- Packages
 
-Step "Installing torch (CPU build, ~200 MB)"
-
-# Must precede requirements.txt: sentence-transformers depends on torch, so
-# installing that file first would resolve the 2-3 GB CUDA build from PyPI.
-& $venvPython -m pip install torch==2.13.0 --index-url https://download.pytorch.org/whl/cpu
-if ($LASTEXITCODE -ne 0) { Fail "torch install failed" }
-
-Step "Installing the remaining Python packages"
+Step "Installing the Python packages"
 
 & $venvPython -m pip install -r (Join-Path $backend "requirements.txt")
 if ($LASTEXITCODE -ne 0) { Fail "pip install -r backend\requirements.txt failed" }

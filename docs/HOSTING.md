@@ -12,6 +12,53 @@ current limits on each provider's pricing page before you rely on one.
 Before any of these, turn login on (section 4) so only the people you
 create accounts for can read the documents.
 
+## Live site: Vercel (what this project uses)
+
+The repo deploys to Vercel as two services in one project (`vercel.json`):
+the React app from `frontend/` and the FastAPI app from `backend/`, with
+`/api/*` going to the backend. A push to `main` deploys to production; a
+push to any other branch makes a preview.
+
+What the Vercel setup changes, and why:
+
+- **Models run on ONNX Runtime** (fastembed) instead of PyTorch, so the
+  backend fits a serverless function. They download to `/tmp` on a cold
+  start, which makes the first question after a quiet spell slower.
+- **The reranker is the smaller `Xenova/ms-marco-MiniLM-L-12-v2`.**
+- **Files are stored in the database** (`STORE_FILES_IN_DB=true`), because a
+  function's disk is thrown away.
+- **Uploads over 3.5 MB go up in pieces**, because Vercel refuses request
+  bodies over 4.5 MB. The browser does this on its own.
+- **Indexing runs during the upload** (`PROCESS_INLINE=true`), because work
+  after a response is not guaranteed to finish. A function can run for 5
+  minutes on the free plan, which is plenty for a rule book of a few
+  hundred pages.
+- **Migrations and the first admin are set up on start**
+  (`RUN_MIGRATIONS_ON_START=true`, `ADMIN_USERNAME`, `ADMIN_PASSWORD`).
+- **OCR is off**: Tesseract is not available there, so scanned pages without
+  a text layer are skipped with a warning. Index scanned books on a machine
+  with Tesseract, against the same database.
+
+Environment variables on the Vercel project:
+
+| Variable | Value |
+|---|---|
+| `DATABASE_URL` | Set by the Neon integration (Storage tab) |
+| `GEMINI_API_KEY` | Your key, marked Sensitive |
+| `SECRET_KEY` | A random value of 48+ characters, Sensitive |
+| `ADMIN_PASSWORD` | The admin's password, Sensitive |
+| `AUTH_ENABLED` | `true` |
+| `ADMIN_USERNAME` | `admin` |
+| `MODEL_RUNTIME` | `onnx` |
+| `MODEL_CACHE_DIR` | `/tmp/fastembed` |
+| `RERANKER_MODEL` | `Xenova/ms-marco-MiniLM-L-12-v2` |
+| `PROCESS_INLINE` | `true` |
+| `RUN_MIGRATIONS_ON_START` | `true` |
+| `STORE_FILES_IN_DB` | `true` |
+| `UPLOAD_DIR` | `/tmp/uploads` |
+| `OCR_ENABLED` | `false` |
+| `WARM_UP_MODELS` | `false` |
+
 ## Option 1: a college computer with Docker (recommended)
 
 The most dependable free setup. Any always-on Windows, Mac or Linux machine

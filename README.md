@@ -46,7 +46,7 @@ start. `docs\HOSTING.md` covers free online hosting, login and backups.
 
 | Software | Version | Notes |
 |---|---|---|
-| Python | **3.12** | Not 3.13 or 3.14 — torch publishes no wheels for those. Tick "Add python.exe to PATH". |
+| Python | **3.12** | The pinned packages are tested on 3.12. Tick "Add python.exe to PATH". |
 | Node.js | 24 | |
 | PostgreSQL | **18, 64-bit** | The version matters; see the pgvector step. |
 
@@ -87,9 +87,12 @@ From the repo root:
 powershell -ExecutionPolicy Bypass -File scripts\setup.ps1
 ```
 
-It verifies Python 3.12, creates `backend\.venv`, installs the CPU build of
-torch followed by `backend\requirements.txt`, builds the frontend, and applies
-the database migrations.
+It verifies Python 3.12, creates `backend\.venv`, installs
+`backend\requirements.txt`, builds the frontend, and applies the database
+migrations. The models run on ONNX Runtime, so there is no PyTorch download.
+If your database was indexed with the older PyTorch setup, re-index once
+with `python -m scripts.reembed_all` from `backend\` (the vectors are close,
+but not identical).
 
 On the first run it creates `backend\.env` from the template and stops, asking
 you to fill in two values:

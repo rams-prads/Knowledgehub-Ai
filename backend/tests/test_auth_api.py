@@ -178,3 +178,36 @@ def test_admin_manages_users_and_users_change_password(auth_on):
 
     assert login(client, "hod", "hod-password").status_code == 401
     assert login(client, "hod", "new-password").status_code == 200
+
+
+def test_admin_is_created_from_settings_on_start(migrated_database, fake_models, monkeypatch):
+    """Hosts without a shell (Vercel) set ADMIN_PASSWORD instead of running
+    scripts.create_user."""
+
+    from fastapi.testclient import TestClient
+    from sqlalchemy import text
+
+    from app.core.config import settings
+
+    with migrated_database.begin() as connection:
+        connection.execute(text("TRUNCATE TABLE users CASCADE"))
+
+    monkeypatch.setattr(settings, "AUTH_ENABLED", True)
+    monkeypatch.setattr(settings, "SECRET_KEY", "k" * 48)
+    monkeypatch.setattr(settings, "ADMIN_USERNAME", "dean")
+    monkeypatch.setattr(settings, "ADMIN_PASSWORD", "a-long-password")
+    monkeypatch.setattr(settings, "RUN_MIGRATIONS_ON_START", True)
+
+    import main
+
+    with TestClient(main.app) as client:
+        response = client.post("/api/auth/login", json={"username": "dean", "password": "a-long-password"})
+        assert response.status_code == 200, response.text
+        assert response.json()["user"]["role"] == "admin"
+
+    # A second start leaves the existing admin alone.
+    with TestClient(main.app):
+        pass
+
+    with migrated_database.begin() as connection:
+        assert connection.execute(text("SELECT count(*) FROM users")).scalar() == 1
