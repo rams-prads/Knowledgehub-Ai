@@ -1,11 +1,17 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 
-from app.api.routes import chat, conversations, document, health, search
+from app.api.deps import require_user
+from app.api.routes import auth, chat, conversations, document, health, search
 
 api_router = APIRouter()
 
+# Open to everyone: health checks and signing in.
 api_router.include_router(health.router)
-api_router.include_router(document.router)
-api_router.include_router(search.router)
-api_router.include_router(chat.router)
-api_router.include_router(conversations.router)
+api_router.include_router(auth.router)
+
+# Need a signed-in user when AUTH_ENABLED is on.
+signed_in = [Depends(require_user)]
+api_router.include_router(document.router, dependencies=signed_in)
+api_router.include_router(search.router, dependencies=signed_in)
+api_router.include_router(chat.router, dependencies=signed_in)
+api_router.include_router(conversations.router, dependencies=signed_in)

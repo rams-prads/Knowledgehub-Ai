@@ -1,7 +1,8 @@
-import { FileUp, MessageSquareText } from "lucide-react";
+import { FileUp, LogOut, MessageSquareText } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 
+import { useSession } from "./components/auth/session";
 import ChatWindow from "./components/chat/ChatWindow";
 import ConversationList from "./components/chat/ConversationList";
 import LandingPage from "./components/landing/LandingPage";
@@ -19,6 +20,7 @@ const scopeStorageKey = "knowledgehub.retrievalScope";
 const conversationStorageKey = "knowledgehub.conversationId";
 
 export default function App() {
+  const session = useSession();
   const [activeTab, setActiveTab] = useState<AppTab>("landing");
   const { documents, sessionDocuments, addDocument, replaceDocument, removeDocument } = useDocuments();
   const history = useConversations();
@@ -146,6 +148,23 @@ export default function App() {
 
         {conversationList}
 
+        {session.user ? (
+          <div className="kh-user-card">
+            <div>
+              <strong>{session.user.display_name || session.user.username}</strong>
+              <span>{session.user.role === "admin" ? "Administrator" : "Viewer"}</span>
+            </div>
+            <button
+              aria-label="Sign out"
+              title="Sign out"
+              type="button"
+              onClick={() => void session.signOut()}
+            >
+              <LogOut size={16} />
+            </button>
+          </div>
+        ) : null}
+
         <div className="kh-status-card" title={info ? `Answers: ${info.answer_model}` : undefined}>
           <span>Backend</span>
           <strong className={`kh-status kh-status-${backendStatus}`}>
@@ -204,6 +223,7 @@ export default function App() {
           {activeTab === "upload" ? (
             <UploadPanel
               activeDocumentId={activeDocumentId}
+              canManage={session.canManage}
               documents={documents}
               sessionDocuments={sessionDocuments}
               retrievalScope={retrievalScope}

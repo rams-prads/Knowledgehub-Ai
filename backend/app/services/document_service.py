@@ -1,3 +1,4 @@
+from pathlib import Path
 from uuid import uuid4
 
 from fastapi import UploadFile
@@ -7,6 +8,7 @@ from app.core.config import settings
 from app.database.database import SessionLocal
 from app.models.chunk import Chunk
 from app.models.document import Document
+from app.models.document_file import DocumentFile
 from app.services.chunk_service import ChunkService
 from app.services.chunking_service import ChunkingService
 from app.services.embedding_service import EmbeddingService
@@ -66,6 +68,14 @@ class DocumentService:
             )
 
             db.add(document)
+
+            if settings.STORE_FILES_IN_DB:
+                db.flush()
+                db.add(DocumentFile(
+                    document_id=document.id,
+                    data=Path(stored_file["path"]).read_bytes(),
+                ))
+
             documents.append(document)
 
         db.commit()
@@ -152,6 +162,30 @@ class DocumentService:
         document.error_message = None
         document.warnings = None
         db.commit()
+
+    def local_file(self, document: Document, db: Session) -> Path | None:
+        """The original file on disk, restored from the database copy when
+        the disk was wiped (a restart on a free host). None if it is gone."""
+
+        path = Path(document.file_path)
+
+        if path.is_file():
+            return path
+
+        saved = db.get(DocumentFile, document.id)
+
+        if saved is None:
+            return None
+
+        restored = self.storage.upload_dir / document.stored_filename
+        restored.parent.mkdir(parents=True, exist_ok=True)
+        restored.write_bytes(saved.data)
+
+        if document.file_path != str(restored):
+            document.file_path = str(restored)
+            db.commit()
+
+        return restored
 
     def delete_document(self, document: Document, db: Session) -> None:
         """Remove the document, its chunks and its file."""

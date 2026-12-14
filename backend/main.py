@@ -13,6 +13,7 @@ from app.database.database import SessionLocal
 from app.database.vector_schema import column_dimension, create_hnsw_index, rebuild_vector_column
 from app.models.chunk import Chunk
 from app.models.document import Document
+from app.models.user import User
 from app.services.embedding_service import EmbeddingService
 from app.services.reranker_service import RerankerService
 
@@ -47,8 +48,24 @@ def check_vector_dimension(db, dimension: int) -> None:
     )
 
 
+def check_auth_settings() -> None:
+    """Refuse to start with login switched on but no way to sign tokens."""
+
+    if not settings.AUTH_ENABLED:
+        return
+
+    if len(settings.SECRET_KEY) < 32:
+        raise RuntimeError(
+            "AUTH_ENABLED is on, so SECRET_KEY must be set to a random value of "
+            "at least 32 characters. Make one with: "
+            "python -c \"import secrets; print(secrets.token_urlsafe(48))\""
+        )
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+
+    check_auth_settings()
 
     # Load the embedding model at startup instead of on the first request
     embedding_service = EmbeddingService()
@@ -78,6 +95,12 @@ async def lifespan(app: FastAPI):
 
         if stuck:
             db.commit()
+
+        if settings.AUTH_ENABLED and db.query(User).count() == 0:
+            logger.warning(
+                "Login is on but there are no users yet. Create the first admin with: "
+                "python -m scripts.create_user <username> --role admin"
+            )
 
     finally:
         db.close()

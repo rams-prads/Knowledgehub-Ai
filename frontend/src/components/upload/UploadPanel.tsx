@@ -40,6 +40,8 @@ function formatSize(bytes?: number | null): string | null {
 }
 
 interface UploadPanelProps {
+  /** False for signed-in viewers: they can read documents but not change them. */
+  canManage?: boolean;
   documents: DocumentRecord[];
   sessionDocuments: DocumentRecord[];
   activeDocumentId: string | null;
@@ -52,6 +54,7 @@ interface UploadPanelProps {
 }
 
 export default function UploadPanel({
+  canManage = true,
   documents,
   sessionDocuments,
   activeDocumentId,
@@ -140,47 +143,60 @@ export default function UploadPanel({
         </header>
 
         <div className="upload-content">
-          <div
-            className={`drop-zone ${isDragging ? "is-dragging" : ""}`}
-            onDragEnter={(event) => {
-              event.preventDefault();
-              setIsDragging(true);
-            }}
-            onDragOver={(event) => {
-              event.preventDefault();
-              setIsDragging(true);
-            }}
-            onDragLeave={() => setIsDragging(false)}
-            onDrop={(event) => {
-              event.preventDefault();
-              setIsDragging(false);
-              void handleFiles(event.dataTransfer.files);
-            }}
-          >
-            <div className="drop-icon">
-              {isUploading ? <Loader2 className="spin" size={34} /> : <Upload size={34} />}
+          {canManage ? (
+            <div
+              className={`drop-zone ${isDragging ? "is-dragging" : ""}`}
+              onDragEnter={(event) => {
+                event.preventDefault();
+                setIsDragging(true);
+              }}
+              onDragOver={(event) => {
+                event.preventDefault();
+                setIsDragging(true);
+              }}
+              onDragLeave={() => setIsDragging(false)}
+              onDrop={(event) => {
+                event.preventDefault();
+                setIsDragging(false);
+                void handleFiles(event.dataTransfer.files);
+              }}
+            >
+              <div className="drop-icon">
+                {isUploading ? <Loader2 className="spin" size={34} /> : <Upload size={34} />}
+              </div>
+
+              <h4>{isUploading ? "Uploading..." : "Drop files here"}</h4>
+              <p>
+                Drag one or more files into this window or choose them from your
+                computer. PDF, Word (.docx), .txt and .md are supported; the same
+                file is never indexed twice.
+              </p>
+
+              <input
+                ref={inputRef}
+                multiple
+                type="file"
+                accept=".pdf,.docx,.txt,.md,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,text/markdown"
+                onChange={(event) => void handleFiles(event.target.files)}
+              />
+
+              <button disabled={isUploading} type="button" onClick={() => inputRef.current?.click()}>
+                <FileText size={17} />
+                Choose files
+              </button>
             </div>
-
-            <h4>{isUploading ? "Uploading..." : "Drop files here"}</h4>
-            <p>
-              Drag one or more files into this window or choose them from your
-              computer. PDF, Word (.docx), .txt and .md are supported; the same
-              file is never indexed twice.
-            </p>
-
-            <input
-              ref={inputRef}
-              multiple
-              type="file"
-              accept=".pdf,.docx,.txt,.md,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,text/markdown"
-              onChange={(event) => void handleFiles(event.target.files)}
-            />
-
-            <button disabled={isUploading} type="button" onClick={() => inputRef.current?.click()}>
-              <FileText size={17} />
-              Choose files
-            </button>
-          </div>
+          ) : (
+            <div className="drop-zone is-readonly">
+              <div className="drop-icon">
+                <FileText size={34} />
+              </div>
+              <h4>Read-only access</h4>
+              <p>
+                You can search and ask questions about every document listed here. Only an
+                administrator can add, rename or remove documents.
+              </p>
+            </div>
+          )}
 
           {error ? <StatusMessage tone="error" message={error} /> : null}
           {success ? <StatusMessage tone="success" message={success} /> : null}
@@ -254,6 +270,7 @@ export default function UploadPanel({
           ) : (
             documents.map((document) => (
               <DocumentCard
+                canManage={canManage}
                 document={document}
                 isSelected={activeDocumentId === document.id}
                 key={document.id}
@@ -303,6 +320,7 @@ function ProcessStep({ title, text }: ProcessStepProps) {
 }
 
 interface DocumentCardProps {
+  canManage: boolean;
   document: DocumentRecord;
   isSelected: boolean;
   onSelect: () => void;
@@ -310,7 +328,7 @@ interface DocumentCardProps {
   onDeleted: (id: string) => void;
 }
 
-function DocumentCard({ document, isSelected, onSelect, onChanged, onDeleted }: DocumentCardProps) {
+function DocumentCard({ canManage, document, isSelected, onSelect, onChanged, onDeleted }: DocumentCardProps) {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [renaming, setRenaming] = useState(false);
@@ -442,27 +460,31 @@ function DocumentCard({ document, isSelected, onSelect, onChanged, onDeleted }: 
               <ListTree size={14} />
             </button>
           ) : null}
-          <button aria-label="Rename" disabled={busy} title="Rename" type="button" onClick={() => setRenaming(true)}>
-            <Pencil size={14} />
-          </button>
-          <button
-            aria-label="Index again"
-            disabled={busy || isProcessing}
-            title="Index again (after a software update, or if it failed)"
-            type="button"
-            onClick={() => void act(async () => onChanged(await reindexDocument(document.id)))}
-          >
-            <RefreshCw size={14} />
-          </button>
-          <button
-            aria-label="Delete"
-            disabled={busy || isProcessing}
-            title="Delete"
-            type="button"
-            onClick={() => setConfirmDelete(true)}
-          >
-            <Trash2 size={14} />
-          </button>
+          {canManage ? (
+            <>
+              <button aria-label="Rename" disabled={busy} title="Rename" type="button" onClick={() => setRenaming(true)}>
+                <Pencil size={14} />
+              </button>
+              <button
+                aria-label="Index again"
+                disabled={busy || isProcessing}
+                title="Index again (after a software update, or if it failed)"
+                type="button"
+                onClick={() => void act(async () => onChanged(await reindexDocument(document.id)))}
+              >
+                <RefreshCw size={14} />
+              </button>
+              <button
+                aria-label="Delete"
+                disabled={busy || isProcessing}
+                title="Delete"
+                type="button"
+                onClick={() => setConfirmDelete(true)}
+              >
+                <Trash2 size={14} />
+              </button>
+            </>
+          ) : null}
         </div>
       )}
 

@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
-from app.api.deps import current_user_id
+from app.api.deps import current_user_id, require_admin
 from app.database.database import get_db
 from app.schemas.conversation import (
     ConversationDetail,
@@ -116,7 +116,7 @@ def give_feedback(
     return message
 
 
-@router.get("/feedback", response_model=FeedbackSummary)
+@router.get("/feedback", response_model=FeedbackSummary, dependencies=[Depends(require_admin)])
 def feedback_summary(db: Session = Depends(get_db)):
     """Ratings overview: the answers marked not helpful are the best
     candidates for new evaluation questions."""

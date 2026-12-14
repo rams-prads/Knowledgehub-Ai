@@ -12,7 +12,9 @@ import type {
   QueryInfo,
   SavedIds,
   ServerInfo,
+  SessionInfo,
   SourceRecord,
+  UserRecord,
   Verification,
 } from "../types/api";
 
@@ -22,6 +24,42 @@ const api = axios.create({
   baseURL,
   withCredentials: true,
 });
+
+/** Fired when the server says the session has ended (401), so the app can
+ *  show the sign-in screen again instead of a page of errors. */
+export const signedOutEvent = "knowledgehub:signed-out";
+
+export function announceSignedOut() {
+  window.dispatchEvent(new Event(signedOutEvent));
+}
+
+api.interceptors.response.use(undefined, (error) => {
+  const url = String(error?.config?.url ?? "");
+  if (axios.isAxiosError(error) && error.response?.status === 401 && !url.startsWith("/auth/")) {
+    announceSignedOut();
+  }
+  return Promise.reject(error);
+});
+
+// ---------------------------------------------------------------------- login
+
+export async function getSession(): Promise<SessionInfo> {
+  const response = await api.get<SessionInfo>("/auth/session");
+  return response.data;
+}
+
+export async function signIn(username: string, password: string): Promise<UserRecord> {
+  const response = await api.post<{ user: UserRecord }>("/auth/login", { username, password });
+  return response.data.user;
+}
+
+export async function signOut(): Promise<void> {
+  await api.post("/auth/logout");
+}
+
+export async function changePassword(currentPassword: string, newPassword: string): Promise<void> {
+  await api.post("/auth/password", { current_password: currentPassword, new_password: newPassword });
+}
 
 /** The server's own explanation for a failed request, when it sent one. */
 export function errorMessage(error: unknown, fallback: string): string {
@@ -152,6 +190,10 @@ export async function streamChatMessage(
     body: JSON.stringify(chatBody(query, options)),
     signal,
   });
+
+  if (response.status === 401) {
+    announceSignedOut();
+  }
 
   if (!response.ok || !response.body) {
     let detail = "";
