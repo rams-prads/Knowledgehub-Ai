@@ -22,7 +22,7 @@ from app.core.config import settings
 from app.database.database import SessionLocal
 from app.prompts.prompt_builder import PromptBuilder
 from app.prompts.templates import SMALL_TALK_PROMPT
-from app.providers.gemini_provider import ChatTurn, LLMNotConfiguredError, LLMUnavailableError
+from app.providers.gemini_provider import RESTART, ChatTurn, LLMNotConfiguredError, LLMUnavailableError
 from app.schemas.search import ChatRequest
 from app.services.context_builder_service import ContextBuilderService
 from app.services.conversation_service import ConversationService
@@ -32,6 +32,8 @@ from app.services.retrieval_service import Hit, RetrievalResult, RetrievalServic
 from app.services.verification_service import VerificationService
 
 logger = logging.getLogger(__name__)
+
+RESTART_MESSAGE = "Gemini stopped partway, so the answer is being written again"
 
 NO_CONTEXT_ANSWER = "I couldn't find this in the indexed documents."
 
@@ -285,7 +287,9 @@ class ChatService:
         """SSE generator. Opens its own DB session, because the request's
         session may be closed before a streaming response finishes.
 
-        Events: status, query, sources, delta, verification, done, error.
+        Events: status, query, sources, delta, reset, verification, done,
+        error. A reset event means the text sent so far is void: Gemini
+        dropped it partway and the answer follows again from the start.
         The done event carries the saved conversation and message ids."""
 
         def event_stream():
@@ -314,6 +318,15 @@ class ChatService:
                     for piece in self.llm.generate_answer_stream(
                         prepared.prompt, system=prepared.system, history=prepared.history
                     ):
+                        if piece is RESTART:
+                            # Gemini dropped the answer partway and is
+                            # writing it again: the reader drops the text
+                            # shown so far.
+                            pieces.clear()
+                            yield sse_event("reset", {"message": RESTART_MESSAGE})
+                            yield sse_event("status", {"stage": "writing", "message": RESTART_MESSAGE})
+                            continue
+
                         pieces.append(piece)
                         yield sse_event("delta", {"text": piece})
 

@@ -231,6 +231,9 @@ export interface ChatStreamHandlers {
   onQuery?: (query: QueryInfo) => void;
   onSources: (sources: SourceRecord[], confidence?: Confidence) => void;
   onDelta: (text: string) => void;
+  /** The text streamed so far is void: Gemini dropped the answer partway
+   * and it is being written again from the start. */
+  onReset?: (message: string) => void;
   onVerification?: (verification: Verification) => void;
   onDone?: (saved: SavedIds) => void;
 }
@@ -314,6 +317,9 @@ export async function streamChatMessage(
         break;
       case "delta":
         handlers.onDelta((payload.text as string | undefined) ?? "");
+        break;
+      case "reset":
+        handlers.onReset?.((payload.message as string | undefined) ?? "Writing the answer again");
         break;
       case "verification":
         handlers.onVerification?.(payload as unknown as Verification);

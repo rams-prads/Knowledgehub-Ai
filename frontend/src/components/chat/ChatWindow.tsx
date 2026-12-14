@@ -237,6 +237,13 @@ export default function ChatWindow({
               ),
             );
           },
+          onReset: (resetMessage) => {
+            // Gemini dropped the answer partway: clear it, the server is
+            // writing it again from the start.
+            streamedAny = false;
+            setStage(`${resetMessage}...`);
+            updateMessage(assistantId, { content: "" });
+          },
           onVerification: (verification) => updateMessage(assistantId, { verification }),
           onDone: (ids) => saved(ids.conversation_id, ids.message_id, ids.conversation_title),
         },

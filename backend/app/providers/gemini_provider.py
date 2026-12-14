@@ -35,6 +35,18 @@ class LLMUnavailableError(RuntimeError):
     pass
 
 
+class StreamRestart:
+    """Yielded by generate_stream when Gemini dropped an answer partway and
+    it is being written again from the start: the caller throws away the
+    text it has received so far."""
+
+    def __repr__(self):
+        return "RESTART"
+
+
+RESTART = StreamRestart()
+
+
 @dataclass
 class ChatTurn:
     role: str  # "user" or "assistant"
@@ -247,14 +259,22 @@ class GeminiProvider:
         history: list[ChatTurn] | None = None,
         models: list[str] | None = None,
     ):
-        """Yield text pieces. Falls back to the next model only if a model
-        fails before producing any text (a half-written answer can't be
-        restarted on another model without repeating itself)."""
+        """Yield text pieces.
+
+        A model that fails before producing text is retried, then the next
+        model is tried. A model that fails partway through (Gemini's free
+        tier sometimes drops a stream with 504 DEADLINE_EXCEEDED or a read
+        timeout) is retried too: RESTART is yielded first, so the caller
+        drops the half-written text instead of repeating it, and the answer
+        is written again from the start. That happens at most
+        LLM_STREAM_RESTARTS times per question, and never past the
+        LLM_DEADLINE_SECONDS budget."""
 
         contents = self._contents(prompt, history)
         config = self._config(system)
         last_error = None
         deadline = self._deadline()
+        restarts = 0
 
         for model in models or settings.gemini_models:
 
@@ -278,11 +298,27 @@ class GeminiProvider:
 
                 except Exception as error:
 
-                    if produced or not self._is_transient(error):
+                    if not self._is_transient(error):
                         raise
 
                     last_error = error
-                    logger.warning("Gemini stream %s failed (attempt %s): %s", model, attempt + 1, error)
+
+                    if produced:
+
+                        if restarts >= settings.LLM_STREAM_RESTARTS:
+                            raise LLMUnavailableError(
+                                "Gemini kept stopping partway through the answer. Wait a minute and ask again."
+                            ) from error
+
+                        restarts += 1
+                        logger.warning(
+                            "Gemini stream %s stopped partway (attempt %s), writing the answer again: %s",
+                            model, attempt + 1, error,
+                        )
+                        yield RESTART
+
+                    else:
+                        logger.warning("Gemini stream %s failed (attempt %s): %s", model, attempt + 1, error)
 
                     if self._skip_model(error):
                         break

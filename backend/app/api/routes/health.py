@@ -1,6 +1,13 @@
-from fastapi import APIRouter
+import os
+import statistics
+import time
+
+from fastapi import APIRouter, Depends
+from sqlalchemy import text
+from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.database.database import get_db
 
 router = APIRouter(tags=["Health"])
 
@@ -16,6 +23,28 @@ def root():
 def health():
     return {
         "status": "healthy"
+    }
+
+
+@router.get("/health/db")
+def health_db(db: Session = Depends(get_db)):
+    """Where the server runs and how long one trip to the database takes.
+    Every question makes several such trips, so this shows whether the
+    server sits next to the database. Times only, nothing from the data."""
+
+    samples = []
+
+    for _ in range(6):
+        started = time.perf_counter()
+        db.execute(text("SELECT 1"))
+        samples.append((time.perf_counter() - started) * 1000)
+
+    return {
+        "status": "healthy",
+        "region": os.environ.get("VERCEL_REGION") or "local",
+        # The first trip may include opening the connection.
+        "first_trip_ms": round(samples[0], 1),
+        "db_round_trip_ms": round(statistics.median(samples[1:]), 1),
     }
 
 

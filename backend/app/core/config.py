@@ -22,6 +22,8 @@ class Settings(BaseSettings):
     # Unset = the model's own default (recommended for Gemini 3 models).
     GEMINI_TEMPERATURE: float | None = None
     LLM_MAX_RETRIES: int = 2
+    # How many times an answer that Gemini drops partway is written again.
+    LLM_STREAM_RESTARTS: int = 2
     LLM_TIMEOUT_SECONDS: int = 120
     # Total seconds one question may spend waiting on Gemini across retries
     # and fallback models (0 = no limit). Set it below the host's request
