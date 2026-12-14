@@ -221,8 +221,8 @@ export default function App() {
       <main className="main">
         {info && !info.llm_configured ? (
           <p className="notice" role="status">
-            Answers are switched off because the server has no Gemini API key. Search still works. Add
-            GEMINI_API_KEY to the server settings and restart it.
+            Answers are switched off because the server has no AI model key. Search still works. Add
+            GEMINI_API_KEY (or GROQ_API_KEY) to the server settings and restart it.
           </p>
         ) : null}
 

@@ -87,7 +87,7 @@ describe("ChatWindow", () => {
           sse([
             ["sources", { sources: [source], confidence: { found: true, top_score: 0.93, reranked: true } }],
             ["delta", { text: "Students need ninety" }],
-            ["reset", { message: "Gemini stopped partway, so the answer is being written again" }],
+            ["reset", { message: "The answer stopped partway, so it is being written again" }],
             ["delta", { text: "Students need seventy five percent attendance." }],
             ["done", { finish_reason: "stop", conversation_id: "conv_2", message_id: "msg_2" }],
           ]),

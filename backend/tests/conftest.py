@@ -110,11 +110,11 @@ class FakeLLM:
         cite = f" (p. {page.group(1)})" if page else ""
         return f"The documents provide:\n\n> {quote}\n\nCited{cite}"
 
-    def generate(self, prompt, system=None, history=None, models=None):
+    def generate(self, prompt, system=None, history=None, models=None, deadline=None):
         self.calls.append({"prompt": prompt, "system": system, "history": history})
         return self._answer(prompt)
 
-    def generate_stream(self, prompt, system=None, history=None, models=None):
+    def generate_stream(self, prompt, system=None, history=None, models=None, deadline=None):
         self.calls.append({"prompt": prompt, "system": system, "history": history})
         answer = self._answer(prompt)
 

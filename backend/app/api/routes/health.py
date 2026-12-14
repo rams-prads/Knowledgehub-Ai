@@ -54,9 +54,13 @@ def info():
 
     return {
         "app_name": settings.APP_NAME,
-        "llm_configured": bool(settings.GEMINI_API_KEY),
+        "llm_configured": bool(settings.GEMINI_API_KEY or settings.GROQ_API_KEY),
         "answer_model": settings.GEMINI_MODEL,
-        "fallback_models": settings.gemini_models[1:],
+        # Tried in this order when the answer model is out of quota or busy.
+        "fallback_models": (
+            ([settings.GROQ_MODEL] if settings.GROQ_API_KEY else [])
+            + settings.gemini_models[1:]
+        ),
         "embedding_model": settings.EMBEDDING_MODEL_NAME,
         "reranker": settings.RERANKER_MODEL if settings.RERANKER_ENABLED else None,
         "query_rewrite": settings.QUERY_REWRITE_ENABLED,
