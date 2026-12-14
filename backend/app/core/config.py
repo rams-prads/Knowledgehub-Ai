@@ -1,3 +1,4 @@
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -6,28 +7,109 @@ class Settings(BaseSettings):
     DEBUG: bool = False
     API_VERSION: str = "v1"
     DATABASE_URL: str = "postgresql://postgres:postgres@localhost:5432/knowledgehub"
+
+    # ---------------------------------------------------------------- LLM
     # Empty means "no LLM configured": retrieval and search still work, and
     # chat answers with a clear error instead of crashing at import time.
     GEMINI_API_KEY: str = ""
-    # Noise floor for the vector leg, calibrated for bge-small-en-v1.5
-    # (its cosine similarities cluster lower than MiniLM's did).
-    # Deliberately permissive: a blocked legit query is worse than one
-    # LLM call over weak context — the prompt handles the latter.
-    MIN_SIMILARITY: float = 0.52
-    NEIGHBOR_CHUNKS: int = 1
+    # Main answer model, then fallbacks tried in order when a model is
+    # rate-limited, out of free quota, or unavailable. Free-tier quotas are
+    # per model, so a fallback chain keeps answers coming on a busy day.
+    GEMINI_MODEL: str = "gemini-3.6-flash"
+    GEMINI_FALLBACK_MODELS: str = "gemini-3.1-flash-lite"
+    # Small, fast model for query rewriting (one cheap call per question).
+    GEMINI_FAST_MODEL: str = "gemini-3.1-flash-lite"
+    # Unset = the model's own default (recommended for Gemini 3 models).
+    GEMINI_TEMPERATURE: float | None = None
+    LLM_MAX_RETRIES: int = 2
+    LLM_TIMEOUT_SECONDS: int = 120
+
+    # ---------------------------------------------------------- Embeddings
+    # Any sentence-transformers model works. Changing it needs a re-embed:
+    #     python -m scripts.reembed_all --rebuild
+    # Good free choices on CPU: BAAI/bge-small-en-v1.5 (384, fastest),
+    # BAAI/bge-base-en-v1.5 (768, better), BAAI/bge-m3 (1024, best, slow).
     EMBEDDING_MODEL_NAME: str = "BAAI/bge-small-en-v1.5"
-    BGE_QUERY_PREFIX: str = (
-        "Represent this sentence for searching relevant passages: "
+    EMBEDDING_QUERY_PREFIX: str = Field(
+        default="Represent this sentence for searching relevant passages: ",
+        validation_alias=AliasChoices("EMBEDDING_QUERY_PREFIX", "BGE_QUERY_PREFIX"),
     )
+    EMBEDDING_PASSAGE_PREFIX: str = ""
     EMBED_BATCH_SIZE: int = 64
+
+    # ----------------------------------------------------------- Retrieval
+    TOP_K: int = 6
+    DISPUTE_TOP_K: int = 12
+    MAX_TOP_K: int = 20
+    # Noise floor for the vector leg, calibrated for bge-small-en-v1.5.
+    # Deliberately permissive: the reranker and the prompt handle weak hits.
+    MIN_SIMILARITY: float = 0.45
+    NEIGHBOR_CHUNKS: int = 1
     RRF_K: int = 60
     CANDIDATE_POOL: int = 30
+
+    # Cross-encoder reranker: reads question and passage together, so it
+    # ranks far better than vector distance. Runs locally, free.
+    RERANKER_ENABLED: bool = True
+    RERANKER_MODEL: str = "BAAI/bge-reranker-base"
+    # ~2-4 s on a laptop CPU for bge-reranker-base. For a slow machine,
+    # use RERANKER_MODEL=cross-encoder/ms-marco-MiniLM-L-6-v2 (10x faster).
+    RERANK_POOL: int = 30
+    # Best reranker score below this means "the documents don't cover it":
+    # answer "not found" without spending a Gemini call. Tune with the
+    # eval harness (it prints suggested_min_score).
+    RERANK_MIN_SCORE: float = 0.02
+
+    # Query understanding: turns follow-ups into standalone questions and
+    # adds alternative phrasings in statutory vocabulary.
+    QUERY_REWRITE_ENABLED: bool = True
+    MULTI_QUERY_COUNT: int = 3
+    # Earlier messages sent along with each question (conversation memory).
+    HISTORY_MESSAGES: int = 8
+
     CONTEXT_MAX_CHARS: int = 30000
+
+    # ------------------------------------------------------------ Ingestion
+    UPLOAD_DIR: str = "uploads"
+    MAX_UPLOAD_MB: int = 100
+    # OCR for scanned pages needs Tesseract installed (optional).
+    OCR_ENABLED: bool = True
+    OCR_LANGUAGE: str = "eng"
+    # Pages with fewer extractable characters than this are treated as scans.
+    OCR_MIN_TEXT_CHARS: int = 25
+    EXTRACT_TABLES: bool = True
+
+    # ----------------------------------------------------------------- Auth
+    # Off by default for single-user local use. Turn on before exposing the
+    # app on a network, then create users with: python -m scripts.create_user
+    AUTH_ENABLED: bool = False
+    SECRET_KEY: str = ""
+    SESSION_HOURS: int = 12
+    # Allowed browser origins when the frontend is served from elsewhere.
+    CORS_ORIGINS: str = ""
 
     model_config = SettingsConfigDict(
         env_file=".env",
         extra="ignore",
+        populate_by_name=True,
     )
+
+    @property
+    def gemini_models(self) -> list[str]:
+
+        models = [self.GEMINI_MODEL] + [
+            name.strip()
+            for name in self.GEMINI_FALLBACK_MODELS.split(",")
+            if name.strip()
+        ]
+
+        # Keep order, drop duplicates.
+        return list(dict.fromkeys(models))
+
+    @property
+    def cors_origins(self) -> list[str]:
+
+        return [o.strip() for o in self.CORS_ORIGINS.split(",") if o.strip()]
 
 
 settings = Settings()

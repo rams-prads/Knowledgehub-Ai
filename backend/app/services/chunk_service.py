@@ -25,6 +25,7 @@ class ChunkService:
                     section_title=chunk.get("section_title"),
                     page_start=chunk.get("page_start"),
                     page_end=chunk.get("page_end"),
+                    page_index=chunk.get("page_index"),
                 )
             )
 

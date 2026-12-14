@@ -141,10 +141,47 @@ any in-flight indexing (the startup sweep then marks those documents `failed`),
 and extra workers each load their own copy of the embedding model without being
 able to see each other's jobs.
 
-**Changing the embedding model requires re-embedding.** The `vector(384)` column
-accepts any 384-dim model without complaint, so a mismatch does not error — it
-silently degrades retrieval. Run `python -m scripts.reembed_all` from `backend\`
-after any model change.
+**Changing the embedding model requires re-embedding.** Run
+`python -m scripts.reembed_all --rebuild` from `backend\` after any model change.
+The server refuses to start when stored vectors have a different size from the
+configured model, but two models of the same size would not be caught, so always
+re-embed.
+
+**First start downloads two models** from Hugging Face: the embedding model
+(about 130 MB) and the reranker (`BAAI/bge-reranker-base`, about 1.1 GB). After
+that everything except Gemini runs offline. On a slow PC, set
+`RERANKER_MODEL=cross-encoder/ms-marco-MiniLM-L-6-v2` in `.env` for a smaller,
+faster reranker.
+
+**Scanned PDFs need Tesseract.** Install Tesseract OCR (on Windows, the UB
+Mannheim installer) and set `TESSDATA_PREFIX` to its `tessdata` folder. Without
+it, scanned pages are skipped and the document shows a warning saying so.
+
+**Accepted files:** PDF, Word (`.docx`), `.txt` and `.md`, up to
+`MAX_UPLOAD_MB` (100 MB by default).
+
+---
+
+## Tests and evaluation
+
+From `backend\`:
+
+```
+.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.venv\Scripts\python.exe -m pytest
+```
+
+That runs the unit tests. To also run the API tests against a real database,
+create an empty database (for example `knowledgehub_test`) and point
+`TEST_DATABASE_URL` at it. Never point it at your real database: the tests
+rebuild its tables.
+
+```
+set TEST_DATABASE_URL=postgresql://user:password@localhost:5432/knowledgehub_test
+.venv\Scripts\python.exe -m pytest
+```
+
+To measure answer quality on your own documents, see `backend\eval\README.md`.
 
 ---
 
@@ -159,5 +196,8 @@ All run from `backend\` using `.venv\Scripts\python.exe`:
 | `-m scripts.reset_data` | Dry run: show what a wipe would delete |
 | `-m scripts.reset_data --yes` | Delete all documents, chunks, and uploaded files |
 | `-m scripts.reembed_all` | Re-embed every chunk with the current model |
+| `-m scripts.reembed_all --rebuild` | Resize the vector column, then re-embed (after changing to a model of another size) |
+| `-m eval.run` | Score answer quality against `eval/questions.jsonl` |
+| `-m pytest` | Run the tests |
 
 API docs are at **http://localhost:8000/docs** while the app is running.
