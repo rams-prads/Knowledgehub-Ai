@@ -137,7 +137,9 @@ export function useDocuments() {
   const continuing = useRef<string | null>(null);
   const continueAllowed = useRef(true);
   const stalled = documents.find(
-    (document) => document.status === "processing" && (document.chunk_count ?? 0) > 0,
+    (document) =>
+      document.status === "processing" &&
+      ((document.chunk_count ?? 0) > 0 || (document.scanned_pages ?? 0) > 0),
   );
   const stalledId = stalled?.id ?? null;
 
@@ -151,10 +153,15 @@ export function useDocuments() {
     continueIndexing(stalledId)
       .then((updated) => {
         setDocuments((current) => current.map((item) => (item.id === updated.id ? { ...item, ...updated } : item)));
-      })
-      .then(() => {
-        continuing.current = null;
-        void refresh();
+        // Another request is still on it (reading scanned pages takes a
+        // while); look again in a few seconds instead of asking at once.
+        window.setTimeout(
+          () => {
+            continuing.current = null;
+            void refresh();
+          },
+          updated.busy ? 8000 : 0,
+        );
       })
       .catch((error: { response?: { status?: number } }) => {
         const status = error?.response?.status;

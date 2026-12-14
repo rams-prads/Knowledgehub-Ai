@@ -20,6 +20,11 @@ class DocumentResponse(BaseModel):
     indexed_count: int | None = None
     # True when the upload matched a document that was already indexed.
     duplicate: bool = False
+    # Scanned pages in a PDF and how many OCR has read so far.
+    scanned_pages: int | None = None
+    pages_read: int | None = None
+    # True when another request is still working on this document.
+    busy: bool = False
 
 
 class DocumentRename(BaseModel):

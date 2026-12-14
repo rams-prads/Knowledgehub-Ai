@@ -7,6 +7,7 @@ from pathlib import Path
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy import or_
 
 from app.api.router import api_router
 from app.core.config import settings
@@ -14,6 +15,7 @@ from app.database.database import SessionLocal, engine
 from app.database.vector_schema import column_dimension, create_hnsw_index, rebuild_vector_column
 from app.models.chunk import Chunk
 from app.models.document import Document
+from app.models.page_text import PageText
 from app.models.user import User
 from app.services.auth_service import AuthError, AuthService
 from app.services.embedding_service import EmbeddingService
@@ -119,10 +121,15 @@ def mark_stuck_documents(db) -> int:
         # already has its sections saved is resumed by the library page
         # (POST /documents/{id}/continue), so it is not stuck. Only one
         # that never got past reading the file, long ago, is.
+        # The same goes for a scan whose pages are being read with OCR.
         has_chunks = db.query(Chunk.id).filter(Chunk.document_id == Document.id).exists()
+        has_pages = db.query(PageText.page_index).filter(PageText.document_id == Document.id).exists()
+        long_ago = datetime.utcnow() - timedelta(minutes=15)
         stuck_query = stuck_query.filter(
-            Document.uploaded_at < datetime.utcnow() - timedelta(minutes=15),
+            Document.uploaded_at < long_ago,
+            or_(Document.heartbeat_at.is_(None), Document.heartbeat_at < long_ago),
             ~has_chunks,
+            ~has_pages,
         )
 
     stuck = stuck_query.all()

@@ -13,6 +13,7 @@ from app.core.config import settings
 from app.database.database import get_db
 from app.models.chunk import Chunk
 from app.models.document import Document
+from app.models.page_text import PageText
 from app.models.upload_part import UploadPart
 from app.schemas.document import ChunkResponse, DocumentRename, DocumentResponse, OutlineEntry, UploadComplete
 from app.services.document_service import DocumentService
@@ -110,6 +111,10 @@ def upload_documents(
     return with_chunk_counts(documents, db)
 
 
+# A request that has not touched the document for this long has ended
+# (Vercel stops a request after 300 s; one OCR page takes well under 90 s).
+HEARTBEAT_SECONDS = 100
+
 UPLOAD_ID = re.compile(r"^[a-f0-9]{32}$")
 MAX_PARTS = 200
 
@@ -193,6 +198,31 @@ def list_documents(
     )
 
     return with_chunk_counts(documents, db)
+
+
+@router.get("/{document_id}/ocr-pages", dependencies=[Depends(require_admin)])
+def ocr_pages(document_id: str, db: Session = Depends(get_db)):
+    """The text OCR read from each scanned page, with how sure it was
+    (for an admin to check a scan, page by page)."""
+
+    get_document_or_404(document_id, db)
+    rows = (
+        db.query(PageText)
+        .filter(PageText.document_id == document_id)
+        .order_by(PageText.page_index)
+        .all()
+    )
+    return [
+        {
+            "page": row.page_index,
+            "engine": row.engine,
+            "model": row.model,
+            "agreement": row.agreement,
+            "note": row.note,
+            "text": row.text,
+        }
+        for row in rows
+    ]
 
 
 @router.get("/{document_id}", response_model=DocumentResponse)
@@ -322,12 +352,23 @@ def continue_indexing(document_id: str, db: Session = Depends(get_db)):
 
     if document.status == "processing":
 
-        has_chunks = db.query(Chunk.id).filter(Chunk.document_id == document.id).limit(1).first()
-        recent = document.uploaded_at and document.uploaded_at > datetime.utcnow() - timedelta(minutes=10)
+        now = datetime.utcnow()
 
-        if not has_chunks and recent:
-            # The upload request is probably still reading the file.
-            return with_chunk_counts([document], db)[0]
+        if document.heartbeat_at is not None:
+            # Another request is working on it right now (it touches
+            # heartbeat_at after every page or batch).
+            if document.heartbeat_at > now - timedelta(seconds=HEARTBEAT_SECONDS):
+                document.busy = True
+                return with_chunk_counts([document], db)[0]
+        elif document.scanned_pages is None:
+            # Not started yet, or started before heartbeat_at existed.
+            has_chunks = db.query(Chunk.id).filter(Chunk.document_id == document.id).limit(1).first()
+            recent = document.uploaded_at and document.uploaded_at > now - timedelta(minutes=10)
+
+            if not has_chunks and recent:
+                # The upload request is probably still reading the file.
+                document.busy = True
+                return with_chunk_counts([document], db)[0]
 
         if document_service.local_file(document, db) is None:
             raise HTTPException(status_code=410, detail="The original file is missing; upload it again")

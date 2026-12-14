@@ -57,7 +57,6 @@ Environment variables on the Vercel project:
 | `RUN_MIGRATIONS_ON_START` | `true` |
 | `STORE_FILES_IN_DB` | `true` |
 | `UPLOAD_DIR` | `/tmp/uploads` |
-| `OCR_ENABLED` | `false` |
 | `WARM_UP_MODELS` | `false` |
 
 ## Option 1: a college computer with Docker (recommended)
