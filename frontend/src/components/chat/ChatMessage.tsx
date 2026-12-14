@@ -1,14 +1,26 @@
-import { Bot, FileText, UserRound } from "lucide-react";
+import {
+  AlertTriangle,
+  Bot,
+  Copy,
+  FileText,
+  Scale,
+  ShieldCheck,
+  ThumbsDown,
+  ThumbsUp,
+  UserRound,
+} from "lucide-react";
+import { useState } from "react";
 import ReactMarkdown from "react-markdown";
 import rehypeKatex from "rehype-katex";
 import remarkMath from "remark-math";
 import "katex/dist/katex.min.css";
 
-import type { ChatMessageRecord, SourceRecord } from "../../types/api";
+import type { ChatMessageRecord, SourceRecord, Verification } from "../../types/api";
+import { pageText, sourceName, uniqueSources } from "./sourceUtils";
 
 /**
  * remark-math only parses $/$$ delimiters, but Gemini often emits the
- * \( ... \) and \[ ... \] LaTeX forms — convert them before rendering.
+ * \( ... \) and \[ ... \] LaTeX forms, so convert them before rendering.
  */
 function normalizeMathDelimiters(content: string): string {
   return content
@@ -18,70 +30,41 @@ function normalizeMathDelimiters(content: string): string {
 
 interface ChatMessageProps {
   message: ChatMessageRecord;
+  isStreaming?: boolean;
+  onOpenSource?: (source: SourceRecord) => void;
+  onRate?: (message: ChatMessageRecord, rating: -1 | 0 | 1, comment?: string) => void;
 }
 
-/**
- * Collapses the retrieved chunks into one entry per section, keeping the
- * best-scoring member — but widening the page range across every chunk in
- * the group. Without that union a section spanning pp. 11-14 would show a
- * bare "Page 12", disagreeing with the `Pages: 11-14` header the model was
- * actually given (see context_builder_service._render_run).
- */
-function uniqueSources(sources: SourceRecord[]): SourceRecord[] {
-  const bySection = new Map<string, SourceRecord>();
+export default function ChatMessage({ message, isStreaming = false, onOpenSource, onRate }: ChatMessageProps) {
+  const isAssistant = message.role === "assistant";
+  const [copied, setCopied] = useState(false);
+  const [askingWhy, setAskingWhy] = useState(false);
+  const [comment, setComment] = useState("");
 
-  for (const source of sources) {
-    const key = `${source.document_id}::${source.section_title ?? source.chunk_index}`;
-    const best = bySection.get(key);
+  async function copyAnswer() {
+    try {
+      await navigator.clipboard.writeText(message.content);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+    } catch {
+      // Clipboard blocked; nothing to do.
+    }
+  }
 
-    if (!best) {
-      bySection.set(key, { ...source });
-      continue;
+  function rate(rating: -1 | 1) {
+    if (!onRate) return;
+
+    if (message.rating === rating) {
+      onRate(message, 0);
+      setAskingWhy(false);
+      return;
     }
 
-    const merged: SourceRecord =
-      source.similarity > best.similarity ? { ...source } : best;
-
-    merged.page_start = minPage(best.page_start, source.page_start);
-    merged.page_end = maxPage(best.page_end, source.page_end);
-
-    bySection.set(key, merged);
+    onRate(message, rating);
+    setAskingWhy(rating === -1);
   }
 
-  return [...bySection.values()].sort((a, b) => b.similarity - a.similarity);
-}
-
-function minPage(a?: number | null, b?: number | null): number | null {
-  if (a == null) return b ?? null;
-  if (b == null) return a;
-  return Math.min(a, b);
-}
-
-function maxPage(a?: number | null, b?: number | null): number | null {
-  if (a == null) return b ?? null;
-  if (b == null) return a;
-  return Math.max(a, b);
-}
-
-function sourceName(source: SourceRecord): string {
-  return source.section_title || source.filename || source.document_id;
-}
-
-/** "Page 12" / "Pages 3–4", or null when the chunk carries no page data. */
-function pageText(source: SourceRecord): string | null {
-  if (source.page_start == null) {
-    return null;
-  }
-
-  if (source.page_end != null && source.page_end !== source.page_start) {
-    return `Pages ${source.page_start}–${source.page_end}`;
-  }
-
-  return `Page ${source.page_start}`;
-}
-
-export default function ChatMessage({ message }: ChatMessageProps) {
-  const isAssistant = message.role === "assistant";
+  const sources = message.sources ? uniqueSources(message.sources) : [];
 
   return (
     <article className={`message-row ${isAssistant ? "assistant" : "user"}`}>
@@ -90,14 +73,19 @@ export default function ChatMessage({ message }: ChatMessageProps) {
       </div>
 
       <div className="message-stack">
-        <span className="message-author">{isAssistant ? "KnowledgeHub AI" : "You"}</span>
+        <span className="message-author">
+          {isAssistant ? "KnowledgeHub AI" : "You"}
+          {message.mode === "dispute" ? (
+            <span className="mode-tag">
+              <Scale size={11} />
+              Dispute analysis
+            </span>
+          ) : null}
+        </span>
         <div className={`message-bubble ${isAssistant ? "assistant-bubble" : "user-bubble"}`}>
           {isAssistant ? (
             <div className="markdown-body">
-              <ReactMarkdown
-                rehypePlugins={[rehypeKatex]}
-                remarkPlugins={[remarkMath]}
-              >
+              <ReactMarkdown rehypePlugins={[rehypeKatex]} remarkPlugins={[remarkMath]}>
                 {normalizeMathDelimiters(message.content)}
               </ReactMarkdown>
             </div>
@@ -106,38 +94,137 @@ export default function ChatMessage({ message }: ChatMessageProps) {
           )}
         </div>
 
-        {message.sources && message.sources.length > 0 ? (
-          <div className="source-list">
-            {uniqueSources(message.sources)
-              .slice(0, 8)
-              .map((source, index) => {
-                const name = sourceName(source);
-                const pages = pageText(source);
+        {isAssistant && message.verification && !isStreaming ? (
+          <VerificationBadge verification={message.verification} />
+        ) : null}
 
-                return (
-                  <span
-                    className="source-pill"
-                    key={`${source.document_id}-${source.chunk_index}`}
-                    style={{ animationDelay: `${index * 45}ms` }}
-                    title={[
-                      ...new Set(
-                        [source.filename, name, pages ?? "page unknown"].filter(
-                          Boolean,
-                        ),
-                      ),
-                    ].join(" · ")}
-                  >
-                    <FileText size={11} />
-                    <span className="source-name">{name}</span>
-                    {pages ? (
-                      <span className="source-page">{pages}</span>
-                    ) : null}
-                  </span>
-                );
-              })}
+        {sources.length > 0 ? (
+          <div className="source-list">
+            {sources.slice(0, 8).map((source, index) => {
+              const name = sourceName(source);
+              const pages = pageText(source);
+
+              return (
+                <button
+                  className="source-pill"
+                  key={`${source.document_id}-${source.chunk_index}`}
+                  style={{ animationDelay: `${index * 45}ms` }}
+                  title={`Open: ${[...new Set([source.filename, name, pages ?? "page unknown"].filter(Boolean))].join(" · ")}`}
+                  type="button"
+                  onClick={() => onOpenSource?.(source)}
+                >
+                  <FileText size={11} />
+                  <span className="source-name">{name}</span>
+                  {pages ? <span className="source-page">{pages}</span> : null}
+                </button>
+              );
+            })}
           </div>
+        ) : null}
+
+        {isAssistant && message.serverId && !isStreaming ? (
+          <div className="message-actions">
+            <button
+              aria-label="Helpful"
+              aria-pressed={message.rating === 1}
+              className={message.rating === 1 ? "is-active" : ""}
+              title="Helpful"
+              type="button"
+              onClick={() => rate(1)}
+            >
+              <ThumbsUp size={14} />
+            </button>
+            <button
+              aria-label="Not helpful"
+              aria-pressed={message.rating === -1}
+              className={message.rating === -1 ? "is-active is-negative" : ""}
+              title="Not helpful"
+              type="button"
+              onClick={() => rate(-1)}
+            >
+              <ThumbsDown size={14} />
+            </button>
+            <button aria-label="Copy answer" title="Copy answer" type="button" onClick={() => void copyAnswer()}>
+              <Copy size={14} />
+              {copied ? <span>Copied</span> : null}
+            </button>
+          </div>
+        ) : null}
+
+        {askingWhy ? (
+          <form
+            className="feedback-form"
+            onSubmit={(event) => {
+              event.preventDefault();
+              onRate?.(message, -1, comment);
+              setAskingWhy(false);
+              setComment("");
+            }}
+          >
+            <input
+              autoFocus
+              maxLength={2000}
+              placeholder="What was wrong? (optional)"
+              value={comment}
+              onChange={(event) => setComment(event.target.value)}
+            />
+            <button type="submit">Send</button>
+          </form>
         ) : null}
       </div>
     </article>
+  );
+}
+
+function VerificationBadge({ verification }: { verification: Verification }) {
+  const [open, setOpen] = useState(false);
+
+  if (verification.quotes_total === 0 && verification.ungrounded_pages.length === 0) {
+    return null;
+  }
+
+  const allGood = verification.status === "verified";
+  const label =
+    verification.quotes_total > 0
+      ? `${verification.quotes_verified} of ${verification.quotes_total} quote${verification.quotes_total === 1 ? "" : "s"} found word for word in the documents`
+      : "Quotes checked";
+
+  return (
+    <div className={`verification ${allGood ? "is-verified" : "is-warning"}`}>
+      <button type="button" onClick={() => setOpen((value) => !value)}>
+        {allGood ? <ShieldCheck size={14} /> : <AlertTriangle size={14} />}
+        <span>{label}</span>
+        {verification.ungrounded_pages.length > 0 ? (
+          <span>
+            {" "}
+            · page{verification.ungrounded_pages.length === 1 ? "" : "s"} {verification.ungrounded_pages.join(", ")} not
+            among the sources
+          </span>
+        ) : null}
+      </button>
+
+      {open ? (
+        <ul>
+          {verification.quotes.map((quote, index) => (
+            <li className={`quote-${quote.status}`} key={index}>
+              <strong>
+                {quote.status === "verified"
+                  ? "Found"
+                  : quote.status === "partial"
+                    ? "Partly found"
+                    : "Not found"}
+              </strong>
+              <span>“{quote.text}”</span>
+              {quote.section_title ? (
+                <em>
+                  {quote.section_title}
+                  {quote.page_start != null ? `, p. ${quote.page_start}` : ""}
+                </em>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </div>
   );
 }

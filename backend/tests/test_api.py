@@ -250,3 +250,85 @@ def test_info_reports_configuration(client):
 
     assert info["llm_configured"] is True
     assert info["reranker"]
+
+
+def test_chat_is_saved_and_continues_from_history(client, rules, fake_models):
+    first = client.post(
+        "/api/chat",
+        json={"query": "What is the minimum attendance for each course?"},
+    ).json()
+
+    conversation_id = first["conversation_id"]
+    assert first["message_id"]
+
+    # No history sent: the server uses the saved conversation.
+    events = stream_events(
+        client.post(
+            "/api/chat/stream",
+            json={"query": "and what about it?", "conversation_id": conversation_id},
+        )
+    )
+    done = dict(events)["done"]
+    assert done["conversation_id"] == conversation_id
+    assert fake_models.calls[-1]["history"][0].content.startswith("What is the minimum")
+
+    listed = client.get("/api/conversations").json()
+    assert [c["id"] for c in listed] == [conversation_id]
+    assert listed[0]["message_count"] == 4
+    assert listed[0]["title"] == "What is the minimum attendance for each course?"
+
+    detail = client.get(f"/api/conversations/{conversation_id}").json()
+    assert [m["role"] for m in detail["messages"]] == ["user", "assistant"] * 2
+    assert detail["messages"][1]["sources"]
+    assert detail["messages"][1]["verification"]["status"] == "verified"
+
+    found = client.get("/api/conversations", params={"q": "seventy five"}).json()
+    assert [c["id"] for c in found] == [conversation_id]
+    assert client.get("/api/conversations", params={"q": "nothing like this"}).json() == []
+
+
+def test_unsaved_chat_leaves_no_history(client, rules):
+    body = client.post(
+        "/api/chat", json={"query": "minimum attendance", "save": False}
+    ).json()
+
+    assert "conversation_id" not in body
+    assert client.get("/api/conversations").json() == []
+
+
+def test_feedback_rename_export_and_delete(client, rules):
+    body = client.post(
+        "/api/chat", json={"query": "How long is medical leave of absence?", "mode": "dispute"}
+    ).json()
+    conversation_id, message_id = body["conversation_id"], body["message_id"]
+
+    rated = client.post(
+        f"/api/messages/{message_id}/feedback",
+        json={"rating": -1, "comment": "Missed the proviso"},
+    )
+    assert rated.status_code == 200, rated.text
+    assert rated.json()["rating"] == -1
+
+    summary = client.get("/api/feedback").json()
+    assert summary["not_helpful"] == 1
+    assert summary["recent_not_helpful"][0]["question"] == "How long is medical leave of absence?"
+
+    assert client.post(
+        "/api/messages/msg_missing/feedback", json={"rating": 1}
+    ).status_code == 404
+
+    renamed = client.patch(f"/api/conversations/{conversation_id}", json={"title": "Leave dispute"})
+    assert renamed.json()["title"] == "Leave dispute"
+
+    markdown = client.get(f"/api/conversations/{conversation_id}/export?format=md")
+    assert markdown.status_code == 200
+    assert 'filename="Leave dispute.md"' in markdown.headers["content-disposition"]
+    assert "## Question (dispute analysis)" in markdown.text
+    assert "Section 3. Leave of absence (constitution.pdf, p. 3)" in markdown.text
+
+    word = client.get(f"/api/conversations/{conversation_id}/export?format=docx")
+    assert word.status_code == 200
+    assert word.content[:2] == b"PK"
+
+    assert client.delete(f"/api/conversations/{conversation_id}").status_code == 204
+    assert client.get(f"/api/conversations/{conversation_id}").status_code == 404

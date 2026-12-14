@@ -2,16 +2,42 @@ import {
   AlertCircle,
   CheckCircle2,
   Database,
+  ExternalLink,
   FileCheck2,
   FileText,
   FolderOpen,
+  ListTree,
   Loader2,
+  Pencil,
+  RefreshCw,
+  Trash2,
   Upload,
 } from "lucide-react";
 import { useRef, useState } from "react";
 
-import { uploadDocuments } from "../../services/api";
-import type { DocumentRecord, RetrievalScope } from "../../types/api";
+import {
+  deleteDocument,
+  documentFileUrl,
+  errorMessage,
+  getOutline,
+  reindexDocument,
+  renameDocument,
+  uploadDocuments,
+} from "../../services/api";
+import type { DocumentRecord, OutlineEntry, RetrievalScope } from "../../types/api";
+
+const SUPPORTED = [".pdf", ".docx", ".txt", ".md"];
+
+function isSupported(file: File): boolean {
+  const name = file.name.toLowerCase();
+  return SUPPORTED.some((extension) => name.endsWith(extension));
+}
+
+function formatSize(bytes?: number | null): string | null {
+  if (!bytes) return null;
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
 
 interface UploadPanelProps {
   documents: DocumentRecord[];
@@ -19,6 +45,8 @@ interface UploadPanelProps {
   activeDocumentId: string | null;
   retrievalScope: RetrievalScope;
   onDocumentUploaded: (document: DocumentRecord) => void;
+  onDocumentChanged: (document: DocumentRecord) => void;
+  onDocumentDeleted: (id: string) => void;
   onSelectDocument: (documentId: string | null) => void;
   onScopeChange: (scope: RetrievalScope) => void;
 }
@@ -29,6 +57,8 @@ export default function UploadPanel({
   activeDocumentId,
   retrievalScope,
   onDocumentUploaded,
+  onDocumentChanged,
+  onDocumentDeleted,
   onSelectDocument,
   onScopeChange,
 }: UploadPanelProps) {
@@ -44,14 +74,11 @@ export default function UploadPanel({
       return;
     }
 
-    const isPdf = (file: File) =>
-      file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
+    const accepted = allFiles.filter(isSupported);
+    const rejected = allFiles.filter((file) => !isSupported(file));
 
-    const pdfFiles = allFiles.filter(isPdf);
-    const rejected = allFiles.filter((file) => !isPdf(file));
-
-    if (pdfFiles.length === 0) {
-      setError("Upload PDF documents.");
+    if (accepted.length === 0) {
+      setError("Upload PDF, Word (.docx), .txt or .md files.");
       setSuccess(null);
       return;
     }
@@ -61,28 +88,36 @@ export default function UploadPanel({
     setSuccess(null);
 
     try {
-      const documents = await uploadDocuments(pdfFiles);
+      const documents = await uploadDocuments(accepted);
       for (const document of documents) {
         onDocumentUploaded(document);
       }
 
-      setSuccess(
-        documents.length === 1
-          ? `${documents[0].original_filename} uploaded — indexing in the background.`
-          : `${documents.length} documents uploaded — indexing in the background.`,
-      );
+      const duplicates = documents.filter((document) => document.duplicate);
+      const added = documents.length - duplicates.length;
+      const parts: string[] = [];
 
-      if (rejected.length > 0) {
-        setError(
-          `Skipped (not PDF): ${rejected.map((file) => file.name).join(", ")}`,
+      if (added > 0) {
+        parts.push(
+          added === 1
+            ? `${documents.find((document) => !document.duplicate)?.original_filename} uploaded and indexing in the background.`
+            : `${added} documents uploaded and indexing in the background.`,
         );
       }
+
+      if (duplicates.length > 0) {
+        parts.push(
+          `Already indexed, so not added again: ${duplicates.map((document) => document.original_filename).join(", ")}.`,
+        );
+      }
+
+      setSuccess(parts.join(" "));
+
+      if (rejected.length > 0) {
+        setError(`Skipped (unsupported type): ${rejected.map((file) => file.name).join(", ")}`);
+      }
     } catch (uploadError) {
-      setError(
-        uploadError instanceof Error
-          ? uploadError.message
-          : "Could not upload the documents.",
-      );
+      setError(errorMessage(uploadError, "Could not upload the documents."));
     } finally {
       setIsUploading(false);
       if (inputRef.current) {
@@ -96,10 +131,11 @@ export default function UploadPanel({
       <section className="upload-panel">
         <header className="panel-heading">
           <span>Document intake</span>
-          <h3>Upload your PDFs</h3>
+          <h3>Upload your documents</h3>
           <p>
-            Add source documents to KnowledgeHub. The backend will parse, chunk,
-            embed, and store them in PostgreSQL with pgvector.
+            Add the rule books, statutes and ordinances. KnowledgeHub reads them
+            section by section, including tables and scanned pages, and indexes
+            them for search.
           </p>
         </header>
 
@@ -125,23 +161,24 @@ export default function UploadPanel({
               {isUploading ? <Loader2 className="spin" size={34} /> : <Upload size={34} />}
             </div>
 
-            <h4>{isUploading ? "Uploading and indexing..." : "Drop PDFs here"}</h4>
+            <h4>{isUploading ? "Uploading..." : "Drop files here"}</h4>
             <p>
               Drag one or more files into this window or choose them from your
-              computer. PDF files work best with the current parser.
+              computer. PDF, Word (.docx), .txt and .md are supported; the same
+              file is never indexed twice.
             </p>
 
             <input
               ref={inputRef}
               multiple
               type="file"
-              accept="application/pdf,.pdf"
+              accept=".pdf,.docx,.txt,.md,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,text/markdown"
               onChange={(event) => void handleFiles(event.target.files)}
             />
 
             <button disabled={isUploading} type="button" onClick={() => inputRef.current?.click()}>
               <FileText size={17} />
-              Choose PDFs
+              Choose files
             </button>
           </div>
 
@@ -149,9 +186,9 @@ export default function UploadPanel({
           {success ? <StatusMessage tone="success" message={success} /> : null}
 
           <div className="process-grid">
-            <ProcessStep title="1. Parse" text="Extract readable text from each PDF page." />
-            <ProcessStep title="2. Embed" text="Create vector embeddings for every chunk." />
-            <ProcessStep title="3. Chat" text="Retrieve relevant context for each answer." />
+            <ProcessStep title="1. Read" text="Text, tables and scanned pages, split at each section heading." />
+            <ProcessStep title="2. Index" text="Meaning-based and exact-word search over every section." />
+            <ProcessStep title="3. Answer" text="Quoted provisions with section and page, checked against the source." />
           </div>
         </div>
       </section>
@@ -215,43 +252,19 @@ export default function UploadPanel({
               <p>No documents indexed in the database yet.</p>
             </div>
           ) : (
-            documents.map((document) => {
-              const isReady = document.status === "ready" || document.status === "uploaded";
-              const isProcessing = document.status === "processing";
-              const isFailed = document.status === "failed";
-
-              return (
-                <button
-                  key={document.id}
-                  className={`document-card ${activeDocumentId === document.id ? "is-selected" : ""}`}
-                  disabled={!isReady}
-                  title={
-                    isFailed
-                      ? document.error_message ?? "Processing failed"
-                      : isProcessing
-                        ? "Indexing in progress"
-                        : undefined
-                  }
-                  type="button"
-                  onClick={() => onSelectDocument(document.id)}
-                >
-                  <div className="document-icon">
-                    {isProcessing ? (
-                      <Loader2 className="spin" size={20} />
-                    ) : isFailed ? (
-                      <AlertCircle size={20} />
-                    ) : (
-                      <FileCheck2 size={20} />
-                    )}
-                  </div>
-                  <div>
-                    <strong>{document.original_filename}</strong>
-                    <span>{isProcessing ? "indexing…" : document.status}</span>
-                  </div>
-                  {activeDocumentId === document.id ? <CheckCircle2 size={18} /> : null}
-                </button>
-              );
-            })
+            documents.map((document) => (
+              <DocumentCard
+                document={document}
+                isSelected={activeDocumentId === document.id}
+                key={document.id}
+                onChanged={onDocumentChanged}
+                onDeleted={(id) => {
+                  if (activeDocumentId === id) onSelectDocument(null);
+                  onDocumentDeleted(id);
+                }}
+                onSelect={() => onSelectDocument(document.id)}
+              />
+            ))
           )}
         </div>
       </aside>
@@ -285,6 +298,191 @@ function ProcessStep({ title, text }: ProcessStepProps) {
     <div className="process-step">
       <strong>{title}</strong>
       <p>{text}</p>
+    </div>
+  );
+}
+
+interface DocumentCardProps {
+  document: DocumentRecord;
+  isSelected: boolean;
+  onSelect: () => void;
+  onChanged: (document: DocumentRecord) => void;
+  onDeleted: (id: string) => void;
+}
+
+function DocumentCard({ document, isSelected, onSelect, onChanged, onDeleted }: DocumentCardProps) {
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [renaming, setRenaming] = useState(false);
+  const [name, setName] = useState(document.original_filename);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [outline, setOutline] = useState<OutlineEntry[] | null>(null);
+  const [showOutline, setShowOutline] = useState(false);
+
+  const isReady = document.status === "ready" || document.status === "uploaded";
+  const isProcessing = document.status === "processing";
+  const isFailed = document.status === "failed";
+  const isPdf = (document.file_type ?? document.original_filename.split(".").pop()) === "pdf";
+
+  async function act(action: () => Promise<void>) {
+    setBusy(true);
+    setProblem(null);
+    try {
+      await action();
+    } catch (actionError) {
+      setProblem(errorMessage(actionError, "That did not work."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const details = [
+    document.file_type?.toUpperCase(),
+    document.page_count ? `${document.page_count} pages` : null,
+    document.chunk_count ? `${document.chunk_count} sections` : null,
+    formatSize(document.file_size),
+  ].filter(Boolean);
+
+  return (
+    <div className={`document-card ${isSelected ? "is-selected" : ""}`}>
+      <button
+        className="document-select"
+        disabled={!isReady}
+        title={
+          isFailed
+            ? document.error_message ?? "Processing failed"
+            : isProcessing
+              ? "Indexing in progress"
+              : "Limit chat to this document"
+        }
+        type="button"
+        onClick={onSelect}
+      >
+        <div className="document-icon">
+          {isProcessing ? (
+            <Loader2 className="spin" size={20} />
+          ) : isFailed ? (
+            <AlertCircle size={20} />
+          ) : (
+            <FileCheck2 size={20} />
+          )}
+        </div>
+        <div>
+          {renaming ? null : <strong>{document.original_filename}</strong>}
+          <span>
+            {isProcessing ? "indexing…" : isFailed ? "failed" : details.join(" · ") || document.status}
+          </span>
+        </div>
+        {isSelected ? <CheckCircle2 size={18} /> : null}
+      </button>
+
+      {renaming ? (
+        <form
+          className="document-rename"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void act(async () => {
+              onChanged(await renameDocument(document.id, name.trim()));
+              setRenaming(false);
+            });
+          }}
+        >
+          <input autoFocus maxLength={255} value={name} onChange={(event) => setName(event.target.value)} />
+          <button disabled={busy || !name.trim()} type="submit">
+            Save
+          </button>
+          <button type="button" onClick={() => setRenaming(false)}>
+            Cancel
+          </button>
+        </form>
+      ) : null}
+
+      {isFailed && document.error_message ? <p className="document-problem">{document.error_message}</p> : null}
+      {document.warnings ? <p className="document-warning">{document.warnings}</p> : null}
+      {problem ? <p className="document-problem">{problem}</p> : null}
+
+      {confirmDelete ? (
+        <div className="document-confirm">
+          <span>Delete this document and its index? This cannot be undone.</span>
+          <button
+            className="danger"
+            disabled={busy}
+            type="button"
+            onClick={() =>
+              void act(async () => {
+                await deleteDocument(document.id);
+                onDeleted(document.id);
+              })
+            }
+          >
+            Delete
+          </button>
+          <button type="button" onClick={() => setConfirmDelete(false)}>
+            Keep
+          </button>
+        </div>
+      ) : (
+        <div className="document-actions">
+          <a href={documentFileUrl(document.id)} rel="noreferrer" target="_blank" title="Open the original file">
+            <ExternalLink size={14} />
+          </a>
+          {isReady ? (
+            <button
+              aria-label="Contents"
+              aria-pressed={showOutline}
+              title="Contents"
+              type="button"
+              onClick={() => {
+                setShowOutline((value) => !value);
+                if (outline === null) {
+                  void act(async () => setOutline(await getOutline(document.id)));
+                }
+              }}
+            >
+              <ListTree size={14} />
+            </button>
+          ) : null}
+          <button aria-label="Rename" disabled={busy} title="Rename" type="button" onClick={() => setRenaming(true)}>
+            <Pencil size={14} />
+          </button>
+          <button
+            aria-label="Index again"
+            disabled={busy || isProcessing}
+            title="Index again (after a software update, or if it failed)"
+            type="button"
+            onClick={() => void act(async () => onChanged(await reindexDocument(document.id)))}
+          >
+            <RefreshCw size={14} />
+          </button>
+          <button
+            aria-label="Delete"
+            disabled={busy || isProcessing}
+            title="Delete"
+            type="button"
+            onClick={() => setConfirmDelete(true)}
+          >
+            <Trash2 size={14} />
+          </button>
+        </div>
+      )}
+
+      {showOutline && outline ? (
+        <ol className="document-outline">
+          {outline.length === 0 ? <li>No section headings were found.</li> : null}
+          {outline.map((entry) => (
+            <li key={entry.chunk_index}>
+              {isPdf && entry.page_index ? (
+                <a href={documentFileUrl(document.id, entry.page_index)} rel="noreferrer" target="_blank">
+                  {entry.section_title}
+                </a>
+              ) : (
+                <span>{entry.section_title}</span>
+              )}
+              {entry.page_start != null ? <em>p. {entry.page_start}</em> : null}
+            </li>
+          ))}
+        </ol>
+      ) : null}
     </div>
   );
 }

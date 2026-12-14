@@ -187,7 +187,7 @@ def client(migrated_database, fake_models, tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "MIN_SIMILARITY", 0.0)
 
     with migrated_database.begin() as connection:
-        connection.execute(text("TRUNCATE TABLE chunks, documents CASCADE"))
+        connection.execute(text("TRUNCATE TABLE messages, conversations, chunks, documents CASCADE"))
 
     import main
 

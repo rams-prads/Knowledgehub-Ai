@@ -21,5 +21,9 @@ class ChatRequest(SearchRequest):
     # "dispute" gathers every relevant provision, ranks them by authority
     # and sets out conflicts and both sides.
     mode: Literal["answer", "dispute"] = "answer"
-    # Saves the exchange to this conversation (created when missing).
+    # Continue this saved conversation: its earlier turns are used as the
+    # history when "history" is empty.
     conversation_id: str | None = None
+    # Save the question and answer to chat history (a new conversation
+    # when conversation_id is empty). The evaluation harness turns it off.
+    save: bool = True
