@@ -1,15 +1,20 @@
+import io
 import mimetypes
+import re
+from datetime import datetime, timedelta
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.api.deps import require_admin
+from app.core.config import settings
 from app.database.database import get_db
 from app.models.chunk import Chunk
 from app.models.document import Document
-from app.schemas.document import ChunkResponse, DocumentRename, DocumentResponse, OutlineEntry
+from app.models.upload_part import UploadPart
+from app.schemas.document import ChunkResponse, DocumentRename, DocumentResponse, OutlineEntry, UploadComplete
 from app.services.document_service import DocumentService
 
 router = APIRouter(prefix="/documents", tags=["Documents"])
@@ -42,6 +47,34 @@ def with_chunk_counts(documents: list[Document], db: Session) -> list[Document]:
     return documents
 
 
+def schedule_processing(
+    documents: list[Document],
+    background_tasks: BackgroundTasks,
+    db: Session,
+) -> None:
+    """Index new documents after the response (a normal server), or
+    before it (PROCESS_INLINE, for serverless hosts that stop work once
+    the response is sent)."""
+
+    for document in documents:
+
+        if getattr(document, "duplicate", False):
+            continue
+
+        if settings.PROCESS_INLINE:
+            document_service.process_document(document.id, document.file_path)
+        else:
+            background_tasks.add_task(
+                document_service.process_document,
+                document.id,
+                document.file_path,
+            )
+
+    if settings.PROCESS_INLINE:
+        # process_document used its own session; read its results.
+        db.expire_all()
+
+
 @router.post("/upload", response_model=list[DocumentResponse], dependencies=[Depends(require_admin)])
 def upload_documents(
     background_tasks: BackgroundTasks,
@@ -49,17 +82,86 @@ def upload_documents(
     db: Session = Depends(get_db),
 ):
     documents = document_service.register_uploads(files, db)
+    duplicates = {d.id for d in documents if getattr(d, "duplicate", False)}
+
+    schedule_processing(documents, background_tasks, db)
 
     for document in documents:
-
-        if not getattr(document, "duplicate", False):
-            background_tasks.add_task(
-                document_service.process_document,
-                document.id,
-                document.file_path,
-            )
+        document.duplicate = document.id in duplicates
 
     return with_chunk_counts(documents, db)
+
+
+UPLOAD_ID = re.compile(r"^[a-f0-9]{32}$")
+MAX_PARTS = 200
+
+
+def check_upload_id(upload_id: str) -> None:
+
+    if not UPLOAD_ID.match(upload_id):
+        raise HTTPException(status_code=400, detail="Invalid upload id")
+
+
+@router.put("/uploads/{upload_id}/parts/{part_index}", status_code=204, dependencies=[Depends(require_admin)])
+async def upload_part(
+    upload_id: str,
+    part_index: int,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    """One piece of a large file (see UploadPart). The browser sends the
+    pieces in order, then calls /complete."""
+
+    check_upload_id(upload_id)
+
+    if not 0 <= part_index < MAX_PARTS:
+        raise HTTPException(status_code=400, detail="Too many parts")
+
+    data = await request.body()
+
+    if not data:
+        raise HTTPException(status_code=400, detail="Empty part")
+
+    if len(data) > (settings.UPLOAD_PART_MB + 0.5) * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Part too large")
+
+    db.merge(UploadPart(upload_id=upload_id, part_index=part_index, data=data))
+    db.commit()
+
+
+@router.post("/uploads/{upload_id}/complete", response_model=list[DocumentResponse], dependencies=[Depends(require_admin)])
+def complete_upload(
+    upload_id: str,
+    body: UploadComplete,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+):
+    """Put a file sent in parts back together and handle it like a normal
+    upload."""
+
+    check_upload_id(upload_id)
+
+    parts = (
+        db.query(UploadPart)
+        .filter(UploadPart.upload_id == upload_id)
+        .order_by(UploadPart.part_index)
+        .all()
+    )
+
+    if [part.part_index for part in parts] != list(range(body.parts)):
+        raise HTTPException(status_code=400, detail="Some parts of the file did not arrive. Upload it again.")
+
+    data = b"".join(part.data for part in parts)
+
+    db.query(UploadPart).filter(UploadPart.upload_id == upload_id).delete()
+
+    # Pieces of uploads that were never finished.
+    db.query(UploadPart).filter(UploadPart.created_at < datetime.utcnow() - timedelta(days=1)).delete()
+    db.commit()
+
+    upload = UploadFile(file=io.BytesIO(data), filename=body.filename)
+
+    return upload_documents(background_tasks, [upload], db)
 
 
 @router.get("", response_model=list[DocumentResponse])
@@ -184,7 +286,7 @@ def reindex_document(
         raise HTTPException(status_code=410, detail="The original file is missing; upload it again")
 
     document_service.mark_for_reindex(document, db)
-    background_tasks.add_task(document_service.process_document, document.id, document.file_path)
+    schedule_processing([document], background_tasks, db)
     db.refresh(document)
 
     return with_chunk_counts([document], db)[0]

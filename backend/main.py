@@ -1,6 +1,7 @@
 import logging
 import threading
 from contextlib import asynccontextmanager
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from fastapi import FastAPI
@@ -9,11 +10,12 @@ from fastapi.staticfiles import StaticFiles
 
 from app.api.router import api_router
 from app.core.config import settings
-from app.database.database import SessionLocal
+from app.database.database import SessionLocal, engine
 from app.database.vector_schema import column_dimension, create_hnsw_index, rebuild_vector_column
 from app.models.chunk import Chunk
 from app.models.document import Document
 from app.models.user import User
+from app.services.auth_service import AuthError, AuthService
 from app.services.embedding_service import EmbeddingService
 from app.services.reranker_service import RerankerService
 
@@ -62,10 +64,55 @@ def check_auth_settings() -> None:
         )
 
 
+def run_migrations() -> None:
+    """Bring the database schema up to date. Hosts without a shell
+    (Vercel) can't run 'alembic upgrade head' by hand, so with
+    RUN_MIGRATIONS_ON_START the app does it. The advisory lock stops two
+    instances that start together from migrating at once."""
+
+    from alembic import command
+    from alembic.config import Config
+
+    backend_dir = Path(__file__).resolve().parent
+    config = Config(str(backend_dir / "alembic.ini"))
+    config.set_main_option("script_location", str(backend_dir / "alembic"))
+
+    with engine.connect() as connection:
+        connection.exec_driver_sql("SELECT pg_advisory_lock(842117)")
+
+        try:
+            command.upgrade(config, "head")
+        finally:
+            connection.exec_driver_sql("SELECT pg_advisory_unlock(842117)")
+            connection.commit()
+
+
+def ensure_admin(db) -> None:
+    """Create the first admin from ADMIN_USERNAME / ADMIN_PASSWORD when
+    login is on and nobody can sign in yet (hosts without a shell can't run
+    scripts.create_user)."""
+
+    if not settings.AUTH_ENABLED or not settings.ADMIN_PASSWORD:
+        return
+
+    if db.query(User).filter(User.role == "admin").count():
+        return
+
+    try:
+        AuthService().create_user(db, settings.ADMIN_USERNAME, settings.ADMIN_PASSWORD, "admin")
+        logger.info("Created the admin account %s", settings.ADMIN_USERNAME)
+    except AuthError as error:
+        db.rollback()
+        logger.error("Could not create the admin account: %s", error)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
 
     check_auth_settings()
+
+    if settings.RUN_MIGRATIONS_ON_START:
+        run_migrations()
 
     # Load the embedding model at startup instead of on the first request
     embedding_service = EmbeddingService()
@@ -73,21 +120,28 @@ async def lifespan(app: FastAPI):
 
     # The reranker is larger; load it in the background so startup stays
     # quick. A question asked before it finishes loading waits for it.
-    threading.Thread(target=RerankerService().warm_up, daemon=True).start()
+    if settings.WARM_UP_MODELS:
+        threading.Thread(target=RerankerService().warm_up, daemon=True).start()
 
     db = SessionLocal()
 
     try:
         check_vector_dimension(db, embedding_service.dimension)
+        ensure_admin(db)
 
         # A server restart kills in-flight background ingestion — mark any
         # documents stuck in "processing" as failed so the UI doesn't spin
-        # forever.
-        stuck = (
-            db.query(Document)
-            .filter(Document.status == "processing")
-            .all()
-        )
+        # forever. With several instances (serverless), another one may be
+        # indexing right now, so only count documents that have been
+        # processing for longer than any request can run.
+        stuck_query = db.query(Document).filter(Document.status == "processing")
+
+        if settings.PROCESS_INLINE:
+            stuck_query = stuck_query.filter(
+                Document.uploaded_at < datetime.utcnow() - timedelta(minutes=15)
+            )
+
+        stuck = stuck_query.all()
 
         for document in stuck:
             document.status = "failed"

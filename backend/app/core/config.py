@@ -1,4 +1,4 @@
-from pydantic import AliasChoices, Field
+from pydantic import AliasChoices, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -25,7 +25,18 @@ class Settings(BaseSettings):
     LLM_TIMEOUT_SECONDS: int = 120
 
     # ---------------------------------------------------------- Embeddings
-    # Any sentence-transformers model works. Changing it needs a re-embed:
+    # How the embedding model and the reranker run on the CPU:
+    #   onnx  - ONNX Runtime through fastembed (default). Small install,
+    #           fast, and fits serverless hosts such as Vercel.
+    #   torch - PyTorch through sentence-transformers. Needs torch and
+    #           sentence-transformers installed (see requirements-torch.txt).
+    MODEL_RUNTIME: str = "onnx"
+    # Where downloaded models are cached. Empty = the library default.
+    # Serverless hosts can only write to /tmp.
+    MODEL_CACHE_DIR: str = ""
+    # Load the models when the server starts instead of on first use.
+    WARM_UP_MODELS: bool = True
+    # Changing the model needs a re-embed: Changing it needs a re-embed:
     #     python -m scripts.reembed_all --rebuild
     # Good free choices on CPU: BAAI/bge-small-en-v1.5 (384, fastest),
     # BAAI/bge-base-en-v1.5 (768, better), BAAI/bge-m3 (1024, best, slow).
@@ -52,8 +63,9 @@ class Settings(BaseSettings):
     # ranks far better than vector distance. Runs locally, free.
     RERANKER_ENABLED: bool = True
     RERANKER_MODEL: str = "BAAI/bge-reranker-base"
-    # ~2-4 s on a laptop CPU for bge-reranker-base. For a slow machine,
-    # use RERANKER_MODEL=cross-encoder/ms-marco-MiniLM-L-6-v2 (10x faster).
+    # ~2-4 s on a laptop CPU for bge-reranker-base. For a slow machine or a
+    # serverless host, use RERANKER_MODEL=Xenova/ms-marco-MiniLM-L-12-v2
+    # (onnx runtime) or cross-encoder/ms-marco-MiniLM-L-12-v2 (torch).
     RERANK_POOL: int = 30
     # Best reranker score below this means "the documents don't cover it":
     # answer "not found" without spending a Gemini call. Tune with the
@@ -81,6 +93,16 @@ class Settings(BaseSettings):
     # Pages with fewer extractable characters than this are treated as scans.
     OCR_MIN_TEXT_CHARS: int = 25
     EXTRACT_TABLES: bool = True
+    # Index an upload inside the upload request instead of after it. Needed
+    # on serverless hosts, which stop work once a response is sent.
+    PROCESS_INLINE: bool = False
+    # Large files are sent in parts of this size (serverless hosts cap a
+    # request body at about 4.5 MB).
+    UPLOAD_PART_MB: float = 3.5
+
+    # Apply database migrations when the server starts (serverless hosts
+    # have no separate release step). Safe with several instances.
+    RUN_MIGRATIONS_ON_START: bool = False
 
     # ----------------------------------------------------------------- Auth
     # Off by default for single-user local use. Turn on before exposing the
@@ -88,6 +110,10 @@ class Settings(BaseSettings):
     AUTH_ENABLED: bool = False
     SECRET_KEY: str = ""
     SESSION_HOURS: int = 12
+    # First admin, made at startup when login is on and nobody can sign in
+    # yet. Set ADMIN_PASSWORD as a secret on the host; never commit it.
+    ADMIN_USERNAME: str = "admin"
+    ADMIN_PASSWORD: str = ""
     # Allowed browser origins when the frontend is served from elsewhere.
     CORS_ORIGINS: str = ""
 
@@ -96,6 +122,17 @@ class Settings(BaseSettings):
         extra="ignore",
         populate_by_name=True,
     )
+
+    @field_validator("DATABASE_URL")
+    @classmethod
+    def normalise_database_url(cls, value: str) -> str:
+
+        # Hosted Postgres providers often hand out postgres://, which
+        # SQLAlchemy 2 no longer accepts.
+        if value.startswith("postgres://"):
+            return "postgresql://" + value[len("postgres://"):]
+
+        return value
 
     @property
     def gemini_models(self) -> list[str]:

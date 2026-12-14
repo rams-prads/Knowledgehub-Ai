@@ -162,6 +162,28 @@ question + history
   migrations against a pgvector container. Not checked: model download and
   serving inside the image, a real host.
 
+### Phase 6: live on Vercel
+
+Hosted on Vercel (team Ramu, project `knowledge-hub-ipu-agent`) with a
+free Neon Postgres from the Vercel Storage tab. `vercel.json` defines two
+services: `web` (Vite build of `frontend/`, SPA rewrite) and `api`
+(`backend/main.py`, FastAPI, `/api/*`). See `docs/HOSTING.md` for every
+environment variable.
+
+- Models run through fastembed on ONNX Runtime by default
+  (`services/onnx_models.py`, `MODEL_RUNTIME=onnx`); `MODEL_RUNTIME=torch`
+  with `requirements-torch.txt` brings back sentence-transformers.
+- Large uploads: the browser sends files over 3.5 MB in pieces
+  (`PUT /api/documents/uploads/{id}/parts/{n}`, then `POST .../complete`),
+  stored in the `upload_parts` table, because Vercel caps request bodies at
+  4.5 MB. Small files still go to `/api/documents/upload` in batches.
+- `PROCESS_INLINE`: index before answering the upload, since serverless
+  work after a response may be cut off. The upload panel says "indexed"
+  when the server returns finished documents.
+- `RUN_MIGRATIONS_ON_START` runs `alembic upgrade head` under a Postgres
+  advisory lock; `ADMIN_PASSWORD` creates the first admin when none exists.
+- OCR is off on Vercel (no Tesseract).
+
 ### Phase 5: interface redesign
 
 The whole frontend was redrawn as an annotated statute book: a grey desk,

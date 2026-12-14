@@ -98,11 +98,23 @@ export default function UploadPanel({
       const parts: string[] = [];
 
       if (added > 0) {
-        parts.push(
-          added === 1
-            ? `${documents.find((document) => !document.duplicate)?.original_filename} uploaded and indexing in the background.`
-            : `${added} documents uploaded and indexing in the background.`,
-        );
+        // Hosts that index during the upload (serverless) answer with the
+        // finished status; others are still indexing in the background.
+        const fresh = documents.filter((document) => !document.duplicate);
+        const failed = fresh.filter((document) => document.status === "failed");
+        const working = fresh.filter((document) => document.status !== "failed");
+        const finished = working.every((document) => document.status === "ready");
+        const state = finished ? "uploaded and indexed." : "uploaded and indexing in the background.";
+
+        if (working.length === 1) {
+          parts.push(`${working[0].original_filename} ${state}`);
+        } else if (working.length > 1) {
+          parts.push(`${working.length} documents ${state}`);
+        }
+
+        if (failed.length > 0) {
+          parts.push(`Could not index: ${failed.map((document) => document.original_filename).join(", ")}.`);
+        }
       }
 
       if (duplicates.length > 0) {

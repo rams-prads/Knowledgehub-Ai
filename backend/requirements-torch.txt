@@ -1,0 +1,10 @@
+# Optional: run the models on PyTorch instead of ONNX Runtime.
+#
+#     pip install torch==2.13.0 --index-url https://download.pytorch.org/whl/cpu
+#     pip install -r requirements-torch.txt
+#
+# then set MODEL_RUNTIME=torch in .env. Install torch from the CPU index
+# first, or pip pulls the 2-3 GB CUDA build.
+
+sentence-transformers==5.6.1
+transformers==5.14.1

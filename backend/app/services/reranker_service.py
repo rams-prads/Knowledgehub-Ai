@@ -42,12 +42,23 @@ class RerankerService:
                 if RerankerService._model is None and not RerankerService._failed:
 
                     try:
-                        from sentence_transformers import CrossEncoder
-
-                        logger.info("Loading reranker %s", settings.RERANKER_MODEL)
-                        RerankerService._model = CrossEncoder(
-                            settings.RERANKER_MODEL, max_length=512
+                        logger.info(
+                            "Loading reranker %s (%s)",
+                            settings.RERANKER_MODEL,
+                            settings.MODEL_RUNTIME,
                         )
+
+                        if settings.MODEL_RUNTIME == "torch":
+                            from sentence_transformers import CrossEncoder
+
+                            RerankerService._model = CrossEncoder(
+                                settings.RERANKER_MODEL, max_length=512
+                            )
+
+                        else:
+                            from app.services.onnx_models import OnnxCrossEncoder
+
+                            RerankerService._model = OnnxCrossEncoder(settings.RERANKER_MODEL)
 
                     except Exception as error:
                         # Offline first run, out of memory, etc. Search

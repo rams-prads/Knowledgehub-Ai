@@ -40,3 +40,10 @@ class ChunkResponse(BaseModel):
     page_end: int | None = None
     page_index: int | None = None
     text: str
+
+
+class UploadComplete(BaseModel):
+    """Finishes an upload sent in parts (for hosts that cap request size)."""
+
+    filename: str = Field(min_length=1, max_length=255)
+    parts: int = Field(ge=1, le=200)

@@ -7,7 +7,8 @@ logger = logging.getLogger(__name__)
 
 
 class EmbeddingService:
-    """Local sentence-transformers embeddings (free, no API calls).
+    """Local embeddings (free, no API calls), on ONNX Runtime or PyTorch
+    depending on MODEL_RUNTIME.
 
     Queries and passages are embedded differently: retrieval models such
     as bge and e5 expect an instruction prefix on queries only. Never
@@ -26,10 +27,21 @@ class EmbeddingService:
 
                 if EmbeddingService._model is None:
 
-                    from sentence_transformers import SentenceTransformer
+                    logger.info(
+                        "Loading embedding model %s (%s)",
+                        settings.EMBEDDING_MODEL_NAME,
+                        settings.MODEL_RUNTIME,
+                    )
 
-                    logger.info("Loading embedding model %s", settings.EMBEDDING_MODEL_NAME)
-                    EmbeddingService._model = SentenceTransformer(settings.EMBEDDING_MODEL_NAME)
+                    if settings.MODEL_RUNTIME == "torch":
+                        from sentence_transformers import SentenceTransformer
+
+                        EmbeddingService._model = SentenceTransformer(settings.EMBEDDING_MODEL_NAME)
+
+                    else:
+                        from app.services.onnx_models import OnnxEmbedder
+
+                        EmbeddingService._model = OnnxEmbedder(settings.EMBEDDING_MODEL_NAME)
 
         return EmbeddingService._model
 
