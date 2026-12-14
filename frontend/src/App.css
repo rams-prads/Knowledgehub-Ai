@@ -3014,8 +3014,8 @@
 
   .auth-show {
     order: -1;
-    min-height: 200px;
-    padding: 24px 24px 18px;
+    min-height: 216px;
+    padding: 24px 24px 14px;
   }
 
   .auth-photo {
@@ -3036,13 +3036,9 @@
   }
 
   .auth-credit {
-    position: absolute;
-    top: 10px;
-    right: 12px;
-    margin: 0;
-    color: rgba(255, 255, 255, 0.85);
+    margin: 8px 0 0;
+    color: rgba(255, 255, 255, 0.6);
     font-size: 10.5px;
-    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.55);
   }
 
   .auth-side {
