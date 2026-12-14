@@ -212,3 +212,28 @@ def test_rate_limit_wait_uses_the_delay_gemini_gives():
     assert rate_limit_wait(Exception("429 too many requests"), 0) == 15.0
     assert rate_limit_wait(Exception("429 too many requests"), 5) == 45.0
     assert rate_limit_wait(Exception("Please retry in 90.5s."), 0) == 45.0
+
+
+def test_long_agenda_item_titles_start_their_own_sections():
+    from app.services.chunking_service import ChunkingService
+
+    long_title = (
+        "Agenda Item No. BM 90.09 : To consider and approve Final Demand-cum-Allotment "
+        "Letter (DAL) of Rs. 44,56,27,796/- for purchase of 160 Flats in Narela Campus and "
+        "apprise about the handing over/taking over of land measuring 22.43 acres on "
+        "permanent basis for setting up of Narela Campus. (Approved by the Finance "
+        "Committee vide Agenda Item No. 72.05)"
+    )
+    assert len(long_title) > 300
+    pages = [
+        {"page_number": 9, "page_index": 9, "text": "Agenda Item No. BM 90.07 : To approve the Budget.\n\nThe Board approved the budget, as proposed in the agenda item."},
+        {"page_number": 10, "page_index": 10, "text": long_title + "\n\nThe Board of Management considered and approved the final DAL, as proposed in the agenda item."},
+    ]
+    chunks = ChunkingService().chunk_pages(pages)
+    titles = [c["section_title"] for c in chunks]
+    assert any(t and t.startswith("Agenda Item No. BM 90.09") for t in titles)
+    dal = next(c for c in chunks if c["section_title"].startswith("Agenda Item No. BM 90.09"))
+    assert dal["page_start"] == 10
+    # A reference inside a sentence is still not a heading.
+    refs = ChunkingService().chunk_pages([{"page_number": 1, "page_index": 1, "text": "The Board noted it (approved\nvide Agenda Item No. AC 61.04) as reported."}])
+    assert not any((c["section_title"] or "").startswith("Agenda Item No. AC") for c in refs)

@@ -14,7 +14,8 @@ HEADING_RE = re.compile(
     r"|\d{1,3}\.\s+(?!(?:Prof|Dr|Shri|Smt|Sh|Mr|Mrs|Ms|Km|Kum|Justice)\b\.?)[A-Z][^\n]{2,110}"
     # Meeting minutes: "Agenda Item No. BM 90.08 : To maintain ..." (not a
     # reference inside a sentence, like "vide Agenda Item No. AC 61.04)").
-    r"|Agenda\s+Item\s+No\.?\s*(?:[A-Z]{1,5}\s*)?\d+(?:\.\d+)*\.?(?!\s*\))(?:\s*[:\-–—][^\n]{0,160}|\s*)"
+    # Agenda titles often run to 200-400 characters on one line.
+    r"|Agenda\s+Item\s+No\.?\s*(?:[A-Z]{1,5}\s*)?\d+(?:\.\d+)*\.?(?!\s*\))(?:\s*[:\-–—][^\n]{0,600}|\s*)"
     r")\s*$",
     re.MULTILINE,
 )
