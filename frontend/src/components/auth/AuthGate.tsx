@@ -71,8 +71,8 @@ export default function AuthGate({ children }: { children: ReactNode }) {
 
   if (state.kind === "checking") {
     return (
-      <div className="auth-screen" aria-busy="true">
-        <Loader2 className="spin" size={28} />
+      <div aria-busy="true" aria-label="Loading" className="auth-screen is-loading" role="status">
+        <img alt="" className="auth-loading-mark" src="/ipu-logo.png" />
       </div>
     );
   }
@@ -115,46 +115,57 @@ function SignInForm({ onSignedIn }: SignInFormProps) {
 
   return (
     <div className="auth-screen">
-      <form className="auth-card" onSubmit={(event) => void handleSubmit(event)}>
-        <img alt="Guru Gobind Singh Indraprastha University" className="auth-logo" src="/ipu-logo.png" />
-        <h1>KnowledgeHub AI</h1>
-        <p>Sign in to search the rule books and ask questions.</p>
-
-        <label>
-          Username
-          <input
-            autoComplete="username"
-            autoFocus
-            required
-            value={username}
-            onChange={(event) => setUsername(event.target.value)}
-          />
-        </label>
-
-        <label>
-          Password
-          <input
-            autoComplete="current-password"
-            required
-            type="password"
-            value={password}
-            onChange={(event) => setPassword(event.target.value)}
-          />
-        </label>
-
-        {problem ? (
-          <p className="auth-problem" role="alert">
-            {problem}
+      <div className="auth-card">
+        <section className="auth-intro">
+          <img alt="Guru Gobind Singh Indraprastha University" className="auth-logo" src="/ipu-logo.png" />
+          <h1>KnowledgeHub AI</h1>
+          <p>
+            Search the university&apos;s rule books and get answers that quote the provision, with its section and page.
           </p>
-        ) : null}
+          <blockquote>
+            Every quote in an answer is checked word for word against the documents before you see it.
+          </blockquote>
+        </section>
 
-        <button disabled={busy || !username.trim() || !password} type="submit">
-          {busy ? <Loader2 className="spin" size={16} /> : <LockKeyhole size={16} />}
-          Sign in
-        </button>
+        <form className="auth-form" onSubmit={(event) => void handleSubmit(event)}>
+          <h2>Sign in</h2>
 
-        <small>Accounts are created by the administrator.</small>
-      </form>
+          <label>
+            Username
+            <input
+              autoComplete="username"
+              autoFocus
+              required
+              value={username}
+              onChange={(event) => setUsername(event.target.value)}
+            />
+          </label>
+
+          <label>
+            Password
+            <input
+              autoComplete="current-password"
+              required
+              type="password"
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+            />
+          </label>
+
+          {problem ? (
+            <p className="auth-problem" role="alert">
+              {problem}
+            </p>
+          ) : null}
+
+          <button className="btn primary block" disabled={busy || !username.trim() || !password} type="submit">
+            {busy ? <Loader2 className="spin" size={16} /> : <LockKeyhole aria-hidden="true" size={16} />}
+            Sign in
+          </button>
+
+          <small>Accounts are made by the administrator. Ask them if you need one.</small>
+        </form>
+      </div>
     </div>
   );
 }

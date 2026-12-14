@@ -1,13 +1,15 @@
 import {
   AlertCircle,
+  BookOpen,
+  Check,
   CheckCircle2,
-  Database,
   ExternalLink,
-  FileCheck2,
+  FilePlus2,
   FileText,
-  FolderOpen,
   ListTree,
   Loader2,
+  Lock,
+  MessageSquareText,
   Pencil,
   RefreshCw,
   Trash2,
@@ -24,7 +26,7 @@ import {
   renameDocument,
   uploadDocuments,
 } from "../../services/api";
-import type { DocumentRecord, OutlineEntry, RetrievalScope } from "../../types/api";
+import type { DocumentRecord, OutlineEntry } from "../../types/api";
 
 const SUPPORTED = [".pdf", ".docx", ".txt", ".md"];
 
@@ -43,27 +45,22 @@ interface UploadPanelProps {
   /** False for signed-in viewers: they can read documents but not change them. */
   canManage?: boolean;
   documents: DocumentRecord[];
-  sessionDocuments: DocumentRecord[];
   activeDocumentId: string | null;
-  retrievalScope: RetrievalScope;
   onDocumentUploaded: (document: DocumentRecord) => void;
   onDocumentChanged: (document: DocumentRecord) => void;
   onDocumentDeleted: (id: string) => void;
+  /** Limits the chat to one document (null for all of them). */
   onSelectDocument: (documentId: string | null) => void;
-  onScopeChange: (scope: RetrievalScope) => void;
 }
 
 export default function UploadPanel({
   canManage = true,
   documents,
-  sessionDocuments,
   activeDocumentId,
-  retrievalScope,
   onDocumentUploaded,
   onDocumentChanged,
   onDocumentDeleted,
   onSelectDocument,
-  onScopeChange,
 }: UploadPanelProps) {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [isDragging, setIsDragging] = useState(false);
@@ -129,164 +126,122 @@ export default function UploadPanel({
     }
   }
 
+  const ready = documents.filter((document) => document.status === "ready");
+  const pages = ready.reduce((total, document) => total + (document.page_count ?? 0), 0);
+  const sections = ready.reduce((total, document) => total + (document.chunk_count ?? 0), 0);
+  const indexing = documents.filter((document) => document.status === "processing").length;
+
+  const summary =
+    documents.length === 0
+      ? "Nothing indexed yet."
+      : `${plural(ready.length, "document")} ready to search, with ${plural(pages, "page")} in ${plural(sections, "section")}.` +
+        (indexing > 0 ? ` ${plural(indexing, "more is", "more are")} being indexed.` : "");
+
   return (
-    <div className="upload-layout">
-      <section className="upload-panel">
-        <header className="panel-heading">
-          <span>Document intake</span>
-          <h3>Upload your documents</h3>
-          <p>
-            Add the rule books, statutes and ordinances. KnowledgeHub reads them
-            section by section, including tables and scanned pages, and indexes
-            them for search.
-          </p>
-        </header>
-
-        <div className="upload-content">
-          {canManage ? (
-            <div
-              className={`drop-zone ${isDragging ? "is-dragging" : ""}`}
-              onDragEnter={(event) => {
-                event.preventDefault();
-                setIsDragging(true);
-              }}
-              onDragOver={(event) => {
-                event.preventDefault();
-                setIsDragging(true);
-              }}
-              onDragLeave={() => setIsDragging(false)}
-              onDrop={(event) => {
-                event.preventDefault();
-                setIsDragging(false);
-                void handleFiles(event.dataTransfer.files);
-              }}
-            >
-              <div className="drop-icon">
-                {isUploading ? <Loader2 className="spin" size={34} /> : <Upload size={34} />}
-              </div>
-
-              <h4>{isUploading ? "Uploading..." : "Drop files here"}</h4>
-              <p>
-                Drag one or more files into this window or choose them from your
-                computer. PDF, Word (.docx), .txt and .md are supported; the same
-                file is never indexed twice.
-              </p>
-
-              <input
-                ref={inputRef}
-                multiple
-                type="file"
-                accept=".pdf,.docx,.txt,.md,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,text/markdown"
-                onChange={(event) => void handleFiles(event.target.files)}
-              />
-
-              <button disabled={isUploading} type="button" onClick={() => inputRef.current?.click()}>
-                <FileText size={17} />
-                Choose files
-              </button>
-            </div>
-          ) : (
-            <div className="drop-zone is-readonly">
-              <div className="drop-icon">
-                <FileText size={34} />
-              </div>
-              <h4>Read-only access</h4>
-              <p>
-                You can search and ask questions about every document listed here. Only an
-                administrator can add, rename or remove documents.
-              </p>
-            </div>
-          )}
-
-          {error ? <StatusMessage tone="error" message={error} /> : null}
-          {success ? <StatusMessage tone="success" message={success} /> : null}
-
-          <div className="process-grid">
-            <ProcessStep title="1. Read" text="Text, tables and scanned pages, split at each section heading." />
-            <ProcessStep title="2. Index" text="Meaning-based and exact-word search over every section." />
-            <ProcessStep title="3. Answer" text="Quoted provisions with section and page, checked against the source." />
-          </div>
+    <div className="library">
+      <header className="library-head">
+        <div>
+          <h1>Library</h1>
+          <p>{summary} Answers come only from these documents.</p>
         </div>
-      </section>
+      </header>
 
-      <aside className="documents-panel">
-        <div className="scope-section">
-          <h3>Chat scope</h3>
-          <p>Choose what the assistant searches when answering.</p>
-
-          <div className="scope-toggle" role="radiogroup" aria-label="Chat retrieval scope">
-            <button
-              aria-checked={retrievalScope === "session"}
-              className={retrievalScope === "session" ? "is-selected" : ""}
-              role="radio"
-              type="button"
-              onClick={() => onScopeChange("session")}
-            >
-              <FolderOpen size={18} />
-              <span className="scope-name">Uploaded files only</span>
-              <span className="scope-hint">
-                Just the {sessionDocuments.length} document
-                {sessionDocuments.length === 1 ? "" : "s"} uploaded from this browser
-              </span>
-            </button>
-
-            <button
-              aria-checked={retrievalScope === "database"}
-              className={retrievalScope === "database" ? "is-selected" : ""}
-              role="radio"
-              type="button"
-              onClick={() => onScopeChange("database")}
-            >
-              <Database size={18} />
-              <span className="scope-name">Whole database</span>
-              <span className="scope-hint">
-                Every document indexed in PostgreSQL, including older uploads
-              </span>
-            </button>
-          </div>
-        </div>
-
-        <div className="documents-header">
-          <div>
-            <h3>Documents</h3>
-            <p>Everything indexed in PostgreSQL. Optionally narrow chat to one file.</p>
+      {canManage ? (
+        <div
+          className={`intake ${isDragging ? "is-dragging" : ""} ${isUploading ? "is-busy" : ""}`}
+          onDragEnter={(event) => {
+            event.preventDefault();
+            setIsDragging(true);
+          }}
+          onDragOver={(event) => {
+            event.preventDefault();
+            setIsDragging(true);
+          }}
+          onDragLeave={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setIsDragging(false);
+          }}
+          onDrop={(event) => {
+            event.preventDefault();
+            setIsDragging(false);
+            void handleFiles(event.dataTransfer.files);
+          }}
+        >
+          <span aria-hidden="true" className="intake-icon">
+            {isUploading ? <Loader2 className="spin" size={20} /> : <Upload size={20} />}
+          </span>
+          <div className="intake-text">
+            <strong>{isUploading ? "Uploading..." : isDragging ? "Drop to add these files" : "Add documents"}</strong>
+            <span>
+              Drop PDF, Word, .txt or .md files here. Tables and scanned pages are read too, and the same file is
+              never added twice.
+            </span>
           </div>
 
-          <button
-            className={activeDocumentId === null ? "is-selected" : ""}
-            type="button"
-            onClick={() => onSelectDocument(null)}
-          >
-            All
+          <input
+            ref={inputRef}
+            multiple
+            tabIndex={-1}
+            type="file"
+            accept=".pdf,.docx,.txt,.md,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,text/markdown"
+            onChange={(event) => void handleFiles(event.target.files)}
+          />
+
+          <button className="btn primary" disabled={isUploading} type="button" onClick={() => inputRef.current?.click()}>
+            <FilePlus2 aria-hidden="true" size={16} />
+            Choose files
           </button>
         </div>
-
-        <div className="documents-list">
-          {documents.length === 0 ? (
-            <div className="empty-documents">
-              <FileText size={28} />
-              <p>No documents indexed in the database yet.</p>
-            </div>
-          ) : (
-            documents.map((document) => (
-              <DocumentCard
-                canManage={canManage}
-                document={document}
-                isSelected={activeDocumentId === document.id}
-                key={document.id}
-                onChanged={onDocumentChanged}
-                onDeleted={(id) => {
-                  if (activeDocumentId === id) onSelectDocument(null);
-                  onDocumentDeleted(id);
-                }}
-                onSelect={() => onSelectDocument(document.id)}
-              />
-            ))
-          )}
+      ) : (
+        <div className="intake is-readonly">
+          <span aria-hidden="true" className="intake-icon">
+            <Lock size={18} />
+          </span>
+          <div className="intake-text">
+            <strong>Read-only access</strong>
+            <span>
+              You can search and ask about every document here. Only an administrator can add, rename or remove
+              documents.
+            </span>
+          </div>
         </div>
-      </aside>
+      )}
+
+      {error ? <StatusMessage tone="error" message={error} /> : null}
+      {success ? <StatusMessage tone="success" message={success} /> : null}
+
+      {documents.length === 0 ? (
+        <div className="library-empty">
+          <BookOpen aria-hidden="true" size={26} />
+          <p>
+            <strong>The library is empty.</strong> Add the rule books, statutes and ordinances. Each is read section by
+            section and indexed for search.
+          </p>
+        </div>
+      ) : (
+        <ul aria-label="Documents" className="doc-list">
+          {documents.map((document) => (
+            <DocumentCard
+              canManage={canManage}
+              document={document}
+              isSelected={activeDocumentId === document.id}
+              key={document.id}
+              onChanged={onDocumentChanged}
+              onDeleted={(id) => {
+                if (activeDocumentId === id) onSelectDocument(null);
+                onDocumentDeleted(id);
+              }}
+              onSelect={() => onSelectDocument(activeDocumentId === document.id ? null : document.id)}
+            />
+          ))}
+        </ul>
+      )}
     </div>
   );
+}
+
+function plural(count: number, one: string, many?: string): string {
+  if (many) return `${count} ${count === 1 ? one : many}`;
+  return `${count} ${one}${count === 1 ? "" : "s"}`;
 }
 
 interface StatusMessageProps {
@@ -298,24 +253,10 @@ function StatusMessage({ tone, message }: StatusMessageProps) {
   const isError = tone === "error";
 
   return (
-    <div className={`status-message ${isError ? "error" : "success"}`}>
-      {isError ? <AlertCircle size={18} /> : <CheckCircle2 size={18} />}
+    <p className={`status-line ${isError ? "is-error" : "is-success"}`} role={isError ? "alert" : "status"}>
+      {isError ? <AlertCircle aria-hidden="true" size={16} /> : <CheckCircle2 aria-hidden="true" size={16} />}
       <span>{message}</span>
-    </div>
-  );
-}
-
-interface ProcessStepProps {
-  title: string;
-  text: string;
-}
-
-function ProcessStep({ title, text }: ProcessStepProps) {
-  return (
-    <div className="process-step">
-      <strong>{title}</strong>
-      <p>{text}</p>
-    </div>
+    </p>
   );
 }
 
@@ -361,136 +302,172 @@ function DocumentCard({ canManage, document, isSelected, onSelect, onChanged, on
     formatSize(document.file_size),
   ].filter(Boolean);
 
+  const state = isProcessing ? "is-processing" : isFailed ? "is-failed" : "is-ready";
+
   return (
-    <div className={`document-card ${isSelected ? "is-selected" : ""}`}>
-      <button
-        className="document-select"
-        disabled={!isReady}
-        title={
-          isFailed
-            ? document.error_message ?? "Processing failed"
-            : isProcessing
-              ? "Indexing in progress"
-              : "Limit chat to this document"
-        }
-        type="button"
-        onClick={onSelect}
-      >
-        <div className="document-icon">
-          {isProcessing ? (
-            <Loader2 className="spin" size={20} />
-          ) : isFailed ? (
-            <AlertCircle size={20} />
-          ) : (
-            <FileCheck2 size={20} />
-          )}
-        </div>
-        <div>
-          {renaming ? null : <strong>{document.original_filename}</strong>}
-          <span>
-            {isProcessing ? "indexing…" : isFailed ? "failed" : details.join(" · ") || document.status}
-          </span>
-        </div>
-        {isSelected ? <CheckCircle2 size={18} /> : null}
-      </button>
+    <li className={`doc ${state} ${isSelected ? "is-selected" : ""}`}>
+      <span aria-hidden="true" className="doc-icon">
+        {isProcessing ? (
+          <Loader2 className="spin" size={18} />
+        ) : isFailed ? (
+          <AlertCircle size={18} />
+        ) : (
+          <FileText size={18} />
+        )}
+      </span>
 
-      {renaming ? (
-        <form
-          className="document-rename"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void act(async () => {
-              onChanged(await renameDocument(document.id, name.trim()));
-              setRenaming(false);
-            });
-          }}
-        >
-          <input autoFocus maxLength={255} value={name} onChange={(event) => setName(event.target.value)} />
-          <button disabled={busy || !name.trim()} type="submit">
-            Save
-          </button>
-          <button type="button" onClick={() => setRenaming(false)}>
-            Cancel
-          </button>
-        </form>
-      ) : null}
-
-      {isFailed && document.error_message ? <p className="document-problem">{document.error_message}</p> : null}
-      {document.warnings ? <p className="document-warning">{document.warnings}</p> : null}
-      {problem ? <p className="document-problem">{problem}</p> : null}
-
-      {confirmDelete ? (
-        <div className="document-confirm">
-          <span>Delete this document and its index? This cannot be undone.</span>
-          <button
-            className="danger"
-            disabled={busy}
-            type="button"
-            onClick={() =>
+      <div className="doc-main">
+        {renaming ? (
+          <form
+            className="doc-rename"
+            onSubmit={(event) => {
+              event.preventDefault();
               void act(async () => {
-                await deleteDocument(document.id);
-                onDeleted(document.id);
-              })
-            }
+                onChanged(await renameDocument(document.id, name.trim()));
+                setRenaming(false);
+              });
+            }}
           >
-            Delete
-          </button>
-          <button type="button" onClick={() => setConfirmDelete(false)}>
-            Keep
-          </button>
-        </div>
-      ) : (
-        <div className="document-actions">
-          <a href={documentFileUrl(document.id)} rel="noreferrer" target="_blank" title="Open the original file">
-            <ExternalLink size={14} />
-          </a>
-          {isReady ? (
-            <button
-              aria-label="Contents"
-              aria-pressed={showOutline}
-              title="Contents"
-              type="button"
-              onClick={() => {
-                setShowOutline((value) => !value);
-                if (outline === null) {
-                  void act(async () => setOutline(await getOutline(document.id)));
-                }
+            <label className="sr-only" htmlFor={`name-${document.id}`}>
+              New name
+            </label>
+            <input
+              autoFocus
+              id={`name-${document.id}`}
+              maxLength={255}
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") setRenaming(false);
               }}
-            >
-              <ListTree size={14} />
+            />
+            <button className="btn primary small" disabled={busy || !name.trim()} type="submit">
+              Save
             </button>
-          ) : null}
-          {canManage ? (
-            <>
-              <button aria-label="Rename" disabled={busy} title="Rename" type="button" onClick={() => setRenaming(true)}>
-                <Pencil size={14} />
-              </button>
+            <button className="btn ghost small" type="button" onClick={() => setRenaming(false)}>
+              Cancel
+            </button>
+          </form>
+        ) : (
+          <strong className="doc-name" title={document.original_filename}>
+            {document.original_filename}
+          </strong>
+        )}
+        <span className="doc-meta">
+          {isProcessing ? "Indexing now. This takes a minute for a long book." : isFailed ? "Indexing failed" : details.join(", ") || document.status}
+        </span>
+
+        {isFailed && document.error_message ? <p className="doc-note is-bad">{document.error_message}</p> : null}
+        {document.warnings ? <p className="doc-note is-warn">{document.warnings}</p> : null}
+        {problem ? <p className="doc-note is-bad">{problem}</p> : null}
+
+        {confirmDelete ? (
+          <div className="doc-confirm" role="group" aria-label="Confirm delete">
+            <span>Delete this document and its index? This cannot be undone.</span>
+            <button
+              className="danger"
+              disabled={busy}
+              type="button"
+              onClick={() =>
+                void act(async () => {
+                  await deleteDocument(document.id);
+                  onDeleted(document.id);
+                })
+              }
+            >
+              Delete
+            </button>
+            <button className="btn ghost small" type="button" onClick={() => setConfirmDelete(false)}>
+              Keep
+            </button>
+          </div>
+        ) : null}
+      </div>
+
+      <div className="doc-side">
+        {isReady ? (
+          <button
+            aria-pressed={isSelected}
+            className={`btn small ${isSelected ? "is-on" : "ghost"}`}
+            title={isSelected ? "Search every document again" : "Ask questions about this document only"}
+            type="button"
+            onClick={onSelect}
+          >
+            {isSelected ? <Check aria-hidden="true" size={14} /> : <MessageSquareText aria-hidden="true" size={14} />}
+            {isSelected ? "Asking this only" : "Ask about this"}
+          </button>
+        ) : null}
+
+        {confirmDelete ? null : (
+          <div className="doc-tools">
+            <a
+              aria-label="Open the original file"
+              className="icon-btn"
+              href={documentFileUrl(document.id)}
+              rel="noreferrer"
+              target="_blank"
+              title="Open the original file"
+            >
+              <ExternalLink size={15} />
+            </a>
+            {isReady ? (
               <button
-                aria-label="Index again"
-                disabled={busy || isProcessing}
-                title="Index again (after a software update, or if it failed)"
+                aria-label="Contents"
+                aria-pressed={showOutline}
+                className="icon-btn"
+                title="Contents"
                 type="button"
-                onClick={() => void act(async () => onChanged(await reindexDocument(document.id)))}
+                onClick={() => {
+                  setShowOutline((value) => !value);
+                  if (outline === null) {
+                    void act(async () => setOutline(await getOutline(document.id)));
+                  }
+                }}
               >
-                <RefreshCw size={14} />
+                <ListTree size={15} />
               </button>
-              <button
-                aria-label="Delete"
-                disabled={busy || isProcessing}
-                title="Delete"
-                type="button"
-                onClick={() => setConfirmDelete(true)}
-              >
-                <Trash2 size={14} />
-              </button>
-            </>
-          ) : null}
-        </div>
-      )}
+            ) : null}
+            {canManage ? (
+              <>
+                <button
+                  aria-label="Rename"
+                  className="icon-btn"
+                  disabled={busy}
+                  title="Rename"
+                  type="button"
+                  onClick={() => setRenaming(true)}
+                >
+                  <Pencil size={15} />
+                </button>
+                <button
+                  aria-label="Index again"
+                  className="icon-btn"
+                  disabled={busy || isProcessing}
+                  title="Index again (after a software update, or if it failed)"
+                  type="button"
+                  onClick={() => void act(async () => onChanged(await reindexDocument(document.id)))}
+                >
+                  <RefreshCw size={15} />
+                </button>
+                <button
+                  aria-label="Delete"
+                  className="icon-btn is-negative"
+                  disabled={busy || isProcessing}
+                  title="Delete"
+                  type="button"
+                  onClick={() => setConfirmDelete(true)}
+                >
+                  <Trash2 size={15} />
+                </button>
+              </>
+            ) : null}
+          </div>
+        )}
+      </div>
 
       {showOutline && outline ? (
-        <ol className="document-outline">
-          {outline.length === 0 ? <li>No section headings were found.</li> : null}
+        <ol aria-label={`Contents of ${document.original_filename}`} className="doc-outline">
+          {outline.length === 0 ? <li className="doc-outline-none">No section headings were found.</li> : null}
           {outline.map((entry) => (
             <li key={entry.chunk_index}>
               {isPdf && entry.page_index ? (
@@ -505,6 +482,6 @@ function DocumentCard({ canManage, document, isSelected, onSelect, onChanged, on
           ))}
         </ol>
       ) : null}
-    </div>
+    </li>
   );
 }

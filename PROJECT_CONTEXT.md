@@ -162,6 +162,39 @@ question + history
   migrations against a pgvector container. Not checked: model download and
   serving inside the image, a real host.
 
+### Phase 5: interface redesign
+
+The whole frontend was redrawn as an annotated statute book: a grey desk,
+one white sheet, ink text, seal blue `#2347A8` for actions and gold for the
+law itself (quotes, page numbers). Answers and the rules are set in Source
+Serif 4; the interface in IBM Plex Sans (both from `@fontsource`, Inter
+removed). Dark mode follows the system.
+
+- `index.css`: every colour, radius, shadow and timing is a token
+  (`--desk`, `--sheet`, `--ink`/`-2`/`-3`, `--seal*`, `--gold*`, `--ok`,
+  `--warn`, `--bad`, `--r-*`, `--shadow-*`, `--ease`, `--fast`, `--mid`).
+  Small grey text (`--ink-3`) is at least 4.5:1 on every surface in both
+  modes. Reduced motion is respected.
+- `App.tsx`: two views, Ask and Library, both kept mounted. Sidebar holds
+  the brand, the two views, recent questions (search, rename, delete with
+  confirm), the signed-in user and the server status. Below 1024px the
+  sidebar becomes a drawer behind a menu button. The landing page is gone
+  (`components/landing/` removed): the empty Ask view is the start screen.
+- Ask view (`ChatWindow`, `ChatMessage`, `ChatInput`): questions in sans,
+  answers in serif, the sources as numbered margin notes beside each answer
+  when the column is wider than 880px (container query), below it
+  otherwise. The composer carries the Answer / Dispute analysis switch, the
+  search scope and the send button. Word and Markdown export sit in the
+  top bar. `sourceUtils.ts` strips repeated heading lines from note excerpts
+  (`sourceExcerpt`) and joins PDF line breaks back into paragraphs
+  (`reflow`) for the source viewer.
+- Library (`UploadPanel`): one drop strip and a dense list, one row per
+  document with its facts, "Ask about this" (scopes the Ask view to that
+  file), open, contents, rename, index again and delete.
+- Sign-in (`AuthGate`): a two-panel card.
+- **Checked**: tsc, eslint and 11 frontend tests pass; screenshots at
+  1440x900 and 390x844 in light and dark mode with headless Chrome.
+
 ## Architecture / pipeline (end to end) (before the upgrade)
 
 ```
@@ -202,7 +235,7 @@ Chat question → bge query embedding (with bge query prefix) → HYBRID retriev
 - `alembic/versions/` — 5 migrations; head `b3d1a7c42f10` (chunk metadata + tsvector generated column + GIN + documents.error_message).
 - `scripts/reembed_all.py` — `python -m scripts.reembed_all` from `backend/`: re-embeds every chunk in pages of 500 (must run after any embedding-model change; old vectors don't error, they're just silently wrong).
 
-### Frontend layout (`frontend/src/`)
+### Frontend layout (`frontend/src/`) (before the Phase 5 redesign; see above)
 
 - **Theme:** blue on white, with a matching blue-on-navy dark mode. All 18 colours are CSS custom properties in `index.css` (`:root` + a `prefers-color-scheme: dark` block) consumed by ~125 `var(--kh-*)` references, so a palette change is that one file. The accent `#0b63ce` is sampled from the university emblem. `--kh-success`/`--kh-danger` are real green/red again (the monochrome commit had flattened both to `#111111`, leaving failed and successful uploads distinguishable only by icon).
 - **Brand:** `public/ipu-logo.png` (GGSIPU emblem, 1200×1056, transparent) — 44px in the sidebar, 120px on the landing hero, 34px in the topbar below 860px (where the sidebar hides), and the favicon. Expect the Devanagari rim text to be illegible at sidebar size; that is normal for a seal.

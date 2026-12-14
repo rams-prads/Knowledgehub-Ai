@@ -66,3 +66,66 @@ export function pageText(source: SourceRecord): string | null {
 
   return `Page ${source.page_start}`;
 }
+
+const HEADING = /^(chapter|part|article|section|ordinance|statute|clause|rule|regulation|schedule|appendix|annexure)\b/i;
+
+/**
+ * The body of a passage without the heading lines the chunker keeps at its
+ * top ("Ordinance 11. Attendance / Section 1. ..."), which the note
+ * already shows as its title. Empty when the passage is only headings.
+ */
+export function sourceExcerpt(source: SourceRecord): string {
+  if (!source.text) return "";
+
+  const lines = source.text.split(/\n+/).map((line) => line.trim()).filter(Boolean);
+
+  while (lines.length > 1) {
+    const line = lines[0];
+    const looksLikeHeading =
+      line === source.section_title || (line.length < 100 && HEADING.test(line) && !/[.;]$/.test(line));
+    if (!looksLikeHeading) break;
+    lines.shift();
+  }
+
+  return lines.join(" ").replace(/\s+/g, " ");
+}
+
+/**
+ * Rejoins the hard line breaks a PDF puts inside sentences, so a passage
+ * reads as paragraphs. Heading lines stay on their own.
+ */
+export function reflow(text: string): string[] {
+  const paragraphs: string[] = [];
+  let current = "";
+  let lastWasHeading = false;
+
+  for (const raw of text.split("\n")) {
+    const line = raw.trim();
+
+    if (!line) {
+      if (current) paragraphs.push(current);
+      current = "";
+      lastWasHeading = false;
+      continue;
+    }
+
+    const isHeading = line.length < 100 && HEADING.test(line) && !/[.;]$/.test(line);
+    const startsNew =
+      !current ||
+      isHeading ||
+      lastWasHeading ||
+      (/[.:;?!]$/.test(current) && /^([A-Z(]|\d+[.)]|[ivx]+[.)])/.test(line));
+
+    if (startsNew) {
+      if (current) paragraphs.push(current);
+      current = line;
+    } else {
+      current = `${current} ${line}`;
+    }
+
+    lastWasHeading = isHeading;
+  }
+
+  if (current) paragraphs.push(current);
+  return paragraphs;
+}

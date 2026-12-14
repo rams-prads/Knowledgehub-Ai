@@ -100,12 +100,9 @@ describe("viewer access", () => {
         activeDocumentId={null}
         canManage={false}
         documents={[{ id: "doc_1", original_filename: "rules.pdf", status: "ready", file_type: "pdf" }]}
-        retrievalScope="database"
-        sessionDocuments={[]}
         onDocumentChanged={vi.fn()}
         onDocumentDeleted={vi.fn()}
         onDocumentUploaded={vi.fn()}
-        onScopeChange={vi.fn()}
         onSelectDocument={vi.fn()}
       />,
     );
