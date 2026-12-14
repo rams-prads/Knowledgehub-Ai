@@ -122,6 +122,10 @@ class Settings(BaseSettings):
     # Gemini models for OCR, tried in order. Flash-Lite keeps the main
     # answer model's small free quota for answers.
     OCR_GEMINI_MODELS: str = "gemini-3.1-flash-lite"
+    # Tried only for a page the models above decline to write out (Gemini's
+    # RECITATION stop on text it has seen published). Its free daily limit
+    # is shared with answers, so it is not used for anything else.
+    OCR_BACKUP_GEMINI_MODELS: str = "gemini-3.6-flash"
     OCR_LANGUAGE: str = "eng"
     OCR_TESSDATA_DIR: str = ""
     # Tesseract renders the page at this resolution.

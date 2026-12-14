@@ -237,3 +237,50 @@ def test_long_agenda_item_titles_start_their_own_sections():
     # A reference inside a sentence is still not a heading.
     refs = ChunkingService().chunk_pages([{"page_number": 1, "page_index": 1, "text": "The Board noted it (approved\nvide Agenda Item No. AC 61.04) as reported."}])
     assert not any((c["section_title"] or "").startswith("Agenda Item No. AC") for c in refs)
+
+
+class Declined:
+    """A Gemini reply that stops for RECITATION."""
+
+
+def declining_client(*replies):
+    models = FakeModels(replies)
+    original = models.generate_content
+
+    def generate_content(model, contents, config):
+        models.calls.append(model)
+        reply = models.replies.pop(0) if models.replies else PAGE
+        if reply is Declined:
+            return SimpleNamespace(text="", candidates=[SimpleNamespace(finish_reason="FinishReason.RECITATION")])
+        return SimpleNamespace(text=reply, candidates=[SimpleNamespace(finish_reason="FinishReason.STOP")])
+
+    models.generate_content = generate_content
+    return SimpleNamespace(models=models)
+
+
+def test_a_declined_page_is_read_by_the_backup_model(monkeypatch):
+    monkeypatch.setattr(settings, "OCR_BACKUP_GEMINI_MODELS", "model-z")
+    client = declining_client(Declined, Declined, PAGE)
+    reading = OcrService(gemini_client=client).read_image(b"png", PAGE)
+    assert reading.engine == ENGINE_GEMINI
+    assert reading.model == "model-z"
+    assert client.models.calls == ["model-a", "model-b", "model-z"]
+
+
+def test_a_page_every_model_declines_falls_back_to_tesseract(monkeypatch):
+    monkeypatch.setattr(settings, "OCR_BACKUP_GEMINI_MODELS", "model-z")
+    client = declining_client(Declined, Declined, Declined)
+    reading = OcrService(gemini_client=client).read_image(b"png", PAGE)
+    assert reading.engine == ENGINE_TESSERACT
+    assert "would not copy" in reading.note
+
+
+def test_rate_limits_do_not_use_the_backup_model(monkeypatch):
+    from google.genai import errors
+
+    monkeypatch.setattr(settings, "OCR_BACKUP_GEMINI_MODELS", "model-z")
+    busy = errors.APIError(500, {"error": {"message": "internal"}})
+    client = fake_client(busy, busy)
+    reading = OcrService(gemini_client=client).read_image(b"png", PAGE)
+    assert reading.engine == ENGINE_TESSERACT
+    assert "model-z" not in client.models.calls

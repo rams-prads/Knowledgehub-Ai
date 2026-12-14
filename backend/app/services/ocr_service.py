@@ -64,6 +64,11 @@ class OcrUnavailableError(RuntimeError):
     pass
 
 
+class OcrDeclinedError(OcrUnavailableError):
+    """Gemini answered but would not write the page out (for example
+    RECITATION: the page matches text it has seen published)."""
+
+
 @dataclass
 class PageReading:
     text: str
@@ -279,6 +284,12 @@ class OcrService:
 
         return [m.strip() for m in settings.OCR_GEMINI_MODELS.split(",") if m.strip()]
 
+    @staticmethod
+    def backup_gemini_models() -> list[str]:
+        """Models tried only when the usual ones decline a page."""
+
+        return [m.strip() for m in settings.OCR_BACKUP_GEMINI_MODELS.split(",") if m.strip()]
+
     @property
     def client(self):
 
@@ -373,7 +384,7 @@ class OcrService:
             raise OcrUnavailableError(f"{model} ran out of room on this page")
 
         if reason and not any(ok in reason for ok in ("STOP", "UNSPECIFIED")):
-            raise OcrUnavailableError(f"{model} stopped reading: {reason}")
+            raise OcrDeclinedError(f"{model} stopped reading: {reason}")
 
         return strip_fences(response.text or "")
 
@@ -426,6 +437,9 @@ class OcrService:
 
             logger.warning("OCR with %s failed: %s", model, last_error)
 
+        if isinstance(last_error, OcrDeclinedError):
+            raise OcrDeclinedError(f"Gemini would not write this page out: {last_error}")
+
         raise OcrUnavailableError(f"Gemini could not read the page: {last_error}")
 
     # ------------------------------------------------------------ the page
@@ -463,6 +477,27 @@ class OcrService:
 
             try:
                 text, model = self._gemini_with_retries(image, models)
+
+            except OcrDeclinedError as error:
+
+                # The usual model declined this page; a backup model
+                # (kept for this case only, as its free limit is small)
+                # may still read it.
+                backup = [m for m in self.backup_gemini_models() if m not in models]
+                try:
+                    if not backup:
+                        raise error
+                    text, model = self._gemini_with_retries(image, backup)
+                except OcrUnavailableError as backup_error:
+                    if readings:
+                        break
+                    return PageReading(
+                        text=tesseract_text,
+                        engine=ENGINE_TESSERACT,
+                        note="read by the backup OCR because Gemini would not copy this page out; check quotes from it",
+                        seconds=time.monotonic() - started,
+                        details={"gemini_error": str(error)[:300], "backup_error": str(backup_error)[:300]},
+                    )
 
             except OcrUnavailableError as error:
 
