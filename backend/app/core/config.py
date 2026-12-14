@@ -23,6 +23,11 @@ class Settings(BaseSettings):
     GEMINI_TEMPERATURE: float | None = None
     LLM_MAX_RETRIES: int = 2
     LLM_TIMEOUT_SECONDS: int = 120
+    # Total seconds one question may spend waiting on Gemini across retries
+    # and fallback models (0 = no limit). Set it below the host's request
+    # limit (Vercel Hobby stops a request at 300 s) so the user gets a clear
+    # message instead of a request that is cut off.
+    LLM_DEADLINE_SECONDS: int = 0
 
     # ---------------------------------------------------------- Embeddings
     # How the embedding model and the reranker run on the CPU:

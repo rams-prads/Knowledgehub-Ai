@@ -118,17 +118,59 @@ class GeminiProvider:
 
         return isinstance(error, errors.APIError) and error.code == 429
 
+    def _skip_model(self, error: Exception) -> bool:
+        """True when retrying the same model is unlikely to help soon: an
+        exhausted free quota, or Google reporting the model overloaded."""
+
+        if self._is_quota(error) and "quota" in str(error).lower():
+            return True
+
+        return isinstance(error, errors.APIError) and error.code == 503
+
+    @staticmethod
+    def _deadline() -> float | None:
+
+        if settings.LLM_DEADLINE_SECONDS > 0:
+            return time.monotonic() + settings.LLM_DEADLINE_SECONDS
+
+        return None
+
+    @staticmethod
+    def _check_deadline(deadline: float | None, last_error: Exception | None):
+
+        if deadline is not None and time.monotonic() >= deadline:
+            raise LLMUnavailableError(
+                "Gemini is too busy to answer right now. Wait a minute and ask again."
+            ) from last_error
+
+    def _call_config(self, config, deadline: float | None):
+        """Shorten the HTTP timeout so one slow call cannot use up the time
+        left for the question."""
+
+        if deadline is None:
+            return config
+
+        remaining = max(5, int(deadline - time.monotonic()))
+
+        if remaining >= settings.LLM_TIMEOUT_SECONDS:
+            return config
+
+        return config.model_copy(update={"http_options": types.HttpOptions(timeout=remaining * 1000)})
+
     def _with_fallback(self, models: list[str], call):
         """Run call(model) across the fallback chain with retries."""
 
         last_error = None
+        deadline = self._deadline()
 
         for model in models:
 
             for attempt in range(settings.LLM_MAX_RETRIES + 1):
 
+                self._check_deadline(deadline, last_error)
+
                 try:
-                    return call(model)
+                    return call(model, deadline)
 
                 except LLMNotConfiguredError:
                     raise
@@ -142,9 +184,9 @@ class GeminiProvider:
 
                     logger.warning("Gemini %s failed (attempt %s): %s", model, attempt + 1, error)
 
-                    # An exhausted free quota will not recover in seconds:
-                    # move straight to the next model.
-                    if self._is_quota(error) and "quota" in str(error).lower():
+                    # An exhausted free quota or an overloaded model will not
+                    # recover in seconds: move straight to the next model.
+                    if self._skip_model(error):
                         break
 
                     if attempt < settings.LLM_MAX_RETRIES:
@@ -168,9 +210,9 @@ class GeminiProvider:
         contents = self._contents(prompt, history)
         config = self._config(system)
 
-        def call(model):
+        def call(model, deadline):
             response = self.client.models.generate_content(
-                model=model, contents=contents, config=config
+                model=model, contents=contents, config=self._call_config(config, deadline)
             )
             return response.text or ""
 
@@ -187,9 +229,9 @@ class GeminiProvider:
         contents = self._contents(prompt, None)
         config = self._config(system, json_schema=schema)
 
-        def call(model):
+        def call(model, deadline):
             response = self.client.models.generate_content(
-                model=model, contents=contents, config=config
+                model=model, contents=contents, config=self._call_config(config, deadline)
             )
             return json.loads(response.text or "{}")
 
@@ -212,16 +254,18 @@ class GeminiProvider:
         contents = self._contents(prompt, history)
         config = self._config(system)
         last_error = None
+        deadline = self._deadline()
 
         for model in models or settings.gemini_models:
 
             for attempt in range(settings.LLM_MAX_RETRIES + 1):
 
+                self._check_deadline(deadline, last_error)
                 produced = False
 
                 try:
                     for piece in self.client.models.generate_content_stream(
-                        model=model, contents=contents, config=config
+                        model=model, contents=contents, config=self._call_config(config, deadline)
                     ):
                         if piece.text:
                             produced = True
@@ -240,7 +284,7 @@ class GeminiProvider:
                     last_error = error
                     logger.warning("Gemini stream %s failed (attempt %s): %s", model, attempt + 1, error)
 
-                    if self._is_quota(error) and "quota" in str(error).lower():
+                    if self._skip_model(error):
                         break
 
                     if attempt < settings.LLM_MAX_RETRIES:
