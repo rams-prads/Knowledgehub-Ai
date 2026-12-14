@@ -7,6 +7,8 @@ the sentence-transformers interface the services use (encode, predict),
 so the rest of the code does not care which runtime is loaded.
 """
 
+import os
+
 import numpy as np
 
 from app.core.config import settings
@@ -14,7 +16,15 @@ from app.core.config import settings
 
 def _cache_dir() -> str | None:
 
-    return settings.MODEL_CACHE_DIR or None
+    cache_dir = settings.MODEL_CACHE_DIR or None
+
+    if cache_dir:
+        # The Hugging Face downloader keeps its own cache and logs under
+        # ~/.cache, which is read-only on serverless hosts; keep them with
+        # the models instead.
+        os.environ.setdefault("HF_HOME", os.path.join(cache_dir, "huggingface"))
+
+    return cache_dir
 
 
 class OnnxEmbedder:
