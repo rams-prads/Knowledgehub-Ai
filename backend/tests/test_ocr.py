@@ -202,3 +202,13 @@ def test_tesseract_reads_a_scanned_page(tmp_path, monkeypatch):
     text = OcrService().read_with_tesseract(pdf[0])
     result = compare_readings(PAGE, text)
     assert result["recall"] >= 0.9
+
+
+def test_rate_limit_wait_uses_the_delay_gemini_gives():
+    from app.services.ocr_service import rate_limit_wait
+
+    error = Exception("429 RESOURCE_EXHAUSTED ... 'retryDelay': '22s'")
+    assert rate_limit_wait(error, 0) == 23.0
+    assert rate_limit_wait(Exception("429 too many requests"), 0) == 15.0
+    assert rate_limit_wait(Exception("429 too many requests"), 5) == 45.0
+    assert rate_limit_wait(Exception("Please retry in 90.5s."), 0) == 45.0

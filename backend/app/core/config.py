@@ -132,7 +132,7 @@ class Settings(BaseSettings):
     OCR_MAX_OUTPUT_TOKENS: int = 8192
     # Empty = the model's default.
     OCR_THINKING_LEVEL: str = "low"
-    OCR_RETRIES: int = 2
+    OCR_RETRIES: int = 3
     # Extra Gemini readings of a page that disagrees with Tesseract.
     OCR_REREADS: int = 1
     # Below this share of matching words the readers "disagree".
@@ -141,7 +141,7 @@ class Settings(BaseSettings):
     # of Tesseract's words (otherwise Gemini skipped part of the page).
     OCR_MIN_RECALL: float = 0.75
     # Pages read by Gemini at the same time.
-    OCR_CONCURRENCY: int = 3
+    OCR_CONCURRENCY: int = 2
     # Pages with fewer extractable characters than this are treated as scans.
     OCR_MIN_TEXT_CHARS: int = 25
     EXTRACT_TABLES: bool = True

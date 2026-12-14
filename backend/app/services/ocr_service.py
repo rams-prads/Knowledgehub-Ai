@@ -235,6 +235,20 @@ def mostly_devanagari(text: str) -> bool:
 # ------------------------------------------------------------------ service
 
 
+
+RETRY_DELAY_RE = re.compile(r"retry(?:Delay|\s+in)['\"]?\s*[:=]?\s*['\"]?(\d+(?:\.\d+)?)\s*s", re.IGNORECASE)
+
+
+def rate_limit_wait(error: Exception, attempt: int) -> float:
+    """Seconds to wait after a per-minute rate limit: the delay Gemini
+    gives when it gives one, else 15, 30, 45 s; never over 45 s."""
+
+    match = RETRY_DELAY_RE.search(str(error))
+    if match:
+        return min(45.0, float(match.group(1)) + 1.0)
+    return min(45.0, 15.0 * (attempt + 1))
+
+
 class OcrService:
     """Reads scanned PDF pages. Thread-safe for the Gemini calls; Tesseract
     runs on the calling thread (MuPDF pages are not shared across threads)."""
@@ -389,7 +403,13 @@ class OcrService:
                     if error.code in {400, 401, 403, 404} or out_of_quota:
                         break
 
-                    if error.code in {429, 500, 502, 503, 504} and attempt < settings.OCR_RETRIES:
+                    if error.code == 429 and attempt < settings.OCR_RETRIES:
+                        # Per-minute limit: wait as long as Gemini asks
+                        # (or most of a minute), then try again.
+                        time.sleep(rate_limit_wait(error, attempt))
+                        continue
+
+                    if error.code in {500, 502, 503, 504} and attempt < settings.OCR_RETRIES:
                         time.sleep(min(20, 3 * (2 ** attempt)))
                         continue
 
