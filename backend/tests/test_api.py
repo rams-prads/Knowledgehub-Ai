@@ -171,6 +171,47 @@ def test_stream_sends_stages_then_answer(client, rules):
     assert "forty five days" in answer
 
 
+def test_stream_drops_a_half_answer_when_gemini_writes_it_again(client, rules, fake_models, monkeypatch):
+    from app.providers.gemini_provider import RESTART
+
+    original = fake_models.generate_stream
+
+    def drops_once(prompt, system=None, history=None, models=None):
+        yield "The Controller publishes results within ninety"
+        yield RESTART
+        yield from original(prompt, system=system, history=history, models=models)
+
+    monkeypatch.setattr(fake_models, "generate_stream", drops_once)
+
+    response = client.post(
+        "/api/chat/stream",
+        json={"query": "When does the Controller of Examinations publish results?"},
+    )
+    events = stream_events(response)
+    names = [name for name, _ in events]
+
+    assert "reset" in names
+    after_reset = names[names.index("reset"):]
+    answer = "".join(data["text"] for name, data in events[names.index("reset"):] if name == "delta")
+
+    # Only the rewritten answer counts: the dropped half is not repeated,
+    # saved or checked.
+    assert "forty five days" in answer
+    assert "ninety" not in answer
+    assert after_reset[-1] == "done"
+
+    saved = client.get(f"/api/conversations/{events[-1][1]['conversation_id']}").json()
+    assert "ninety" not in saved["messages"][-1]["content"]
+
+
+def test_database_health_reports_region_and_round_trip(client):
+    body = client.get("/api/health/db").json()
+
+    assert body["status"] == "healthy"
+    assert body["region"] == "local"
+    assert body["db_round_trip_ms"] >= 0
+
+
 def test_outline_chunks_and_file(client, rules):
     document_id = rules["id"]
 

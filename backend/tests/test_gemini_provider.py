@@ -6,7 +6,13 @@ from google.genai import errors
 
 from app.core.config import settings
 from app.providers import gemini_provider
-from app.providers.gemini_provider import GeminiProvider, LLMUnavailableError
+from app.providers.gemini_provider import RESTART, GeminiProvider, LLMUnavailableError
+
+
+def deadline_exceeded():
+    return errors.ServerError(
+        504, {"error": {"code": 504, "message": "Deadline expired", "status": "DEADLINE_EXCEEDED"}}
+    )
 
 
 def overloaded():
@@ -107,3 +113,66 @@ def test_call_timeout_shrinks_to_the_time_left(provider, monkeypatch):
     assert provider._call_config(config, None) is config
     assert provider._call_config(config, 30.0).http_options.timeout == 30_000
     assert provider._call_config(config, 500.0) is config
+
+
+def test_stream_writes_an_answer_again_when_gemini_drops_it_partway(provider):
+
+    tries = {"count": 0}
+
+    def behaviour(model):
+        tries["count"] += 1
+
+        def pieces():
+            yield "The Dean "
+            if tries["count"] == 1:
+                raise deadline_exceeded()
+            yield "may condone."
+
+        return pieces()
+
+    models = use_models(provider, behaviour)
+    received = list(provider.generate_stream("q"))
+
+    # The half answer, then the marker to drop it, then the whole answer.
+    assert received == ["The Dean ", RESTART, "The Dean ", "may condone."]
+    assert models.calls == ["main-model", "main-model"]
+
+
+def test_stream_stops_writing_again_after_the_restart_limit(provider, monkeypatch):
+
+    monkeypatch.setattr(settings, "LLM_STREAM_RESTARTS", 1)
+
+    def behaviour(model):
+
+        def pieces():
+            yield "The Dean "
+            raise TimeoutError("read timed out")
+
+        return pieces()
+
+    use_models(provider, behaviour)
+    received = []
+
+    with pytest.raises(LLMUnavailableError, match="stopping partway"):
+        for piece in provider.generate_stream("q"):
+            received.append(piece)
+
+    assert received.count(RESTART) == 1
+
+
+def test_stream_does_not_retry_a_real_error_partway(provider):
+
+    def behaviour(model):
+
+        def pieces():
+            yield "The Dean "
+            raise errors.ClientError(400, {"error": {"code": 400, "message": "bad", "status": "INVALID_ARGUMENT"}})
+
+        return pieces()
+
+    models = use_models(provider, behaviour)
+
+    with pytest.raises(errors.ClientError):
+        list(provider.generate_stream("q"))
+
+    assert models.calls == ["main-model"]

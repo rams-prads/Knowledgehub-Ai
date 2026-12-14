@@ -79,6 +79,32 @@ afterEach(() => {
 });
 
 describe("ChatWindow", () => {
+  it("drops a half-written answer when Gemini writes it again", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        streamResponse(
+          sse([
+            ["sources", { sources: [source], confidence: { found: true, top_score: 0.93, reranked: true } }],
+            ["delta", { text: "Students need ninety" }],
+            ["reset", { message: "Gemini stopped partway, so the answer is being written again" }],
+            ["delta", { text: "Students need seventy five percent attendance." }],
+            ["done", { finish_reason: "stop", conversation_id: "conv_2", message_id: "msg_2" }],
+          ]),
+        ),
+      ),
+    );
+
+    render(<ChatWindow {...props} onConversationSaved={vi.fn()} />);
+
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "What attendance is needed?" } });
+    fireEvent.click(screen.getByRole("button", { name: /send message/i }));
+
+    await screen.findByText("Students need seventy five percent attendance.");
+    expect(screen.queryByText(/ninety/)).toBeNull();
+    expect(screen.queryByText(/interrupted/)).toBeNull();
+  });
+
   it("streams an answer, shows the quote check, opens the source and rates it", async () => {
     const fetchMock = vi.fn().mockResolvedValue(
       streamResponse(
