@@ -110,9 +110,38 @@ class Settings(BaseSettings):
     # Also keep each uploaded file in Postgres. Turn on for hosts that wipe
     # their disk on restart (the Docker image turns it on by default).
     STORE_FILES_IN_DB: bool = False
-    # OCR for scanned pages needs Tesseract installed (optional).
-    OCR_ENABLED: bool = True
+    # ----------------------------------------------------- OCR (scans)
+    # How scanned pages (pictures with no text layer) are read:
+    #   auto      - Gemini vision reads each page and Tesseract cross-checks
+    #               it; Tesseract alone when there is no Gemini key or quota
+    #   gemini    - Gemini only (no cross-check)
+    #   tesseract - Tesseract only (free, local, weaker on tables)
+    #   off       - scanned pages are skipped with a warning
+    # Tesseract is built into PyMuPDF; its English data ships in app/ocr.
+    OCR_MODE: str = "auto"
+    # Gemini models for OCR, tried in order. Flash-Lite keeps the main
+    # answer model's small free quota for answers.
+    OCR_GEMINI_MODELS: str = "gemini-3.1-flash-lite"
     OCR_LANGUAGE: str = "eng"
+    OCR_TESSDATA_DIR: str = ""
+    # Tesseract renders the page at this resolution.
+    OCR_DPI: int = 300
+    # The page image sent to Gemini.
+    OCR_IMAGE_DPI: int = 200
+    OCR_TIMEOUT_SECONDS: int = 90
+    OCR_MAX_OUTPUT_TOKENS: int = 8192
+    # Empty = the model's default.
+    OCR_THINKING_LEVEL: str = "low"
+    OCR_RETRIES: int = 2
+    # Extra Gemini readings of a page that disagrees with Tesseract.
+    OCR_REREADS: int = 1
+    # Below this share of matching words the readers "disagree".
+    OCR_MIN_AGREEMENT: float = 0.9
+    # Keep a disagreeing Gemini reading only if it has at least this share
+    # of Tesseract's words (otherwise Gemini skipped part of the page).
+    OCR_MIN_RECALL: float = 0.75
+    # Pages read by Gemini at the same time.
+    OCR_CONCURRENCY: int = 3
     # Pages with fewer extractable characters than this are treated as scans.
     OCR_MIN_TEXT_CHARS: int = 25
     EXTRACT_TABLES: bool = True

@@ -539,3 +539,135 @@ def test_a_restart_does_not_fail_a_book_that_is_half_indexed(client, tmp_path, m
         if state["status"] == "ready":
             break
     assert state["status"] == "ready"
+
+
+def scanned_pdf(path, pages):
+    """A PDF whose pages are pictures of text, like a scanner makes."""
+
+    import fitz
+
+    pdf = fitz.open()
+
+    for words in pages:
+        picture = fitz.open()
+        page = picture.new_page(width=595, height=842)
+        page.insert_textbox(fitz.Rect(50, 60, 545, 800), words, fontsize=14)
+        image = page.get_pixmap(dpi=150).tobytes("png")
+        target = pdf.new_page(width=595, height=842)
+        target.insert_image(target.rect, stream=image)
+
+    pdf.save(path)
+    return path
+
+
+def test_scanned_pdf_is_read_with_ocr_over_several_requests(client, tmp_path, monkeypatch):
+    """Each scanned page goes to the vision model (faked here), is saved as
+    soon as it is read, and indexing resumes with /continue until done."""
+
+    from app.core.config import settings
+    from app.services.ocr_service import ENGINE_GEMINI, OcrService, PageReading
+
+    monkeypatch.setattr(settings, "PROCESS_INLINE", True)
+    monkeypatch.setattr(settings, "OCR_MODE", "auto")
+    monkeypatch.setattr(settings, "OCR_CONCURRENCY", 1)
+    # No time at all: every request reads one page and stops.
+    monkeypatch.setattr(settings, "INDEX_TIME_BUDGET_SECONDS", 0)
+
+    import app.services.document_service as document_service
+
+    monkeypatch.setattr(document_service, "OCR_TAIL_SECONDS", 0)
+    monkeypatch.setattr(document_service.time, "monotonic", _clock())
+
+    read = []
+
+    def fake_read_image(self, image, tesseract_text, started=None):
+        read.append(tesseract_text)
+        # The vision model's reading: the page text as Tesseract saw it.
+        return PageReading(text=tesseract_text, engine=ENGINE_GEMINI, model="fake", agreement=1.0)
+
+    monkeypatch.setattr(OcrService, "read_image", fake_read_image)
+
+    pdf = scanned_pdf(tmp_path / "minutes.pdf", PAGES[:3])
+    first = upload(client, pdf)
+
+    assert first["status"] == "processing"
+    assert first["scanned_pages"] == 3
+    assert 1 <= first["pages_read"] < 3
+
+    for _ in range(10):
+        state = client.post(f"/api/documents/{first['id']}/continue").json()
+        if state["status"] == "ready":
+            break
+
+    assert state["status"] == "ready", state
+    assert state["pages_read"] == 3
+    assert len(read) == 3  # no page was read twice
+    assert "read with OCR" in (state["warnings"] or "")
+
+    hits = client.post("/api/search", json={"query": "minimum attendance seventy five percent"}).json()
+    assert any("attendance" in json.dumps(hit).lower() for hit in hits)
+
+
+def _clock():
+    """A clock that moves a minute every time it is read."""
+
+    now = [0.0]
+
+    def monotonic():
+        now[0] += 60
+        return now[0]
+
+    return monotonic
+
+
+def test_busy_document_is_left_to_the_request_working_on_it(client, tmp_path, monkeypatch):
+    from datetime import datetime
+
+    from app.core.config import settings
+    from app.database.database import SessionLocal
+    from app.models.document import Document
+
+    monkeypatch.setattr(settings, "PROCESS_INLINE", True)
+    monkeypatch.setattr(settings, "INDEX_TIME_BUDGET_SECONDS", 0)
+    monkeypatch.setattr(settings, "EMBED_BATCH_SIZE", 2)
+
+    book = tmp_path / "book.txt"
+    book.write_text("\n\n".join(
+        f"Section {n}. Rule {n}\nThe rule number {n} applies to every student in every term."
+        for n in range(1, 8)
+    ))
+    first = upload(client, book, content_type="text/plain")
+
+    db = SessionLocal()
+    try:
+        document = db.get(Document, first["id"])
+        document.heartbeat_at = datetime.utcnow()
+        db.commit()
+    finally:
+        db.close()
+
+    state = client.post(f"/api/documents/{first['id']}/continue").json()
+    assert state["busy"] is True
+    assert state["indexed_count"] == first["indexed_count"]
+
+
+def test_ocr_pages_are_listed_for_admins(client, tmp_path, monkeypatch):
+    from app.core.config import settings
+    from app.services.ocr_service import ENGINE_GEMINI, OcrService, PageReading
+
+    monkeypatch.setattr(settings, "PROCESS_INLINE", True)
+    monkeypatch.setattr(settings, "OCR_MODE", "auto")
+    monkeypatch.setattr(
+        OcrService, "read_image",
+        lambda self, image, tesseract_text, started=None: PageReading(
+            text=tesseract_text, engine=ENGINE_GEMINI, model="fake", agreement=0.97
+        ),
+    )
+
+    document = upload(client, scanned_pdf(tmp_path / "scan.pdf", PAGES[:2]))
+    assert document["status"] == "ready"
+
+    pages = client.get(f"/api/documents/{document['id']}/ocr-pages").json()
+    assert [p["page"] for p in pages] == [1, 2]
+    assert pages[0]["engine"] == "gemini"
+    assert "Admission" in pages[0]["text"]

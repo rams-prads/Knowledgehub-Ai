@@ -15,6 +15,9 @@ export interface DocumentRecord {
   indexed_count?: number | null;
   warnings?: string | null;
   duplicate?: boolean;
+  scanned_pages?: number | null;
+  pages_read?: number | null;
+  busy?: boolean;
 }
 
 export interface OutlineEntry {

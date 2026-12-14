@@ -547,6 +547,11 @@ function DocumentCard({ canManage, document, isSelected, onSelect, onChanged, on
 function indexingProgress(document: DocumentRecord): string {
   const total = document.chunk_count ?? 0;
   const done = document.indexed_count ?? 0;
+  const scanned = document.scanned_pages ?? 0;
+  if (total === 0 && scanned > 0) {
+    const read = Math.min(document.pages_read ?? 0, scanned);
+    return `Reading scanned pages: ${read} of ${scanned} done. Each page takes several seconds; keep this page open.`;
+  }
   if (total > 0) {
     return `Indexing now: ${done.toLocaleString()} of ${total.toLocaleString()} sections done. A long book takes a few minutes; keep this page open.`;
   }

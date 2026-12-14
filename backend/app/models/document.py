@@ -31,6 +31,14 @@ class Document(Base):
     # Non-fatal problems found while indexing (e.g. scanned pages).
     warnings = Column(Text, nullable=True)
 
+    # Last sign of life from the request indexing this document, so a
+    # second request does not start reading the same scan at once.
+    heartbeat_at = Column(DateTime, nullable=True)
+
+    # Scanned pages in the file, and how many are read so far.
+    scanned_pages = Column(Integer, nullable=True)
+    pages_read = Column(Integer, nullable=True)
+
     uploaded_at = Column(
         DateTime,
         default=datetime.utcnow,

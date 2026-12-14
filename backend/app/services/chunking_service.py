@@ -9,7 +9,12 @@ HEADING_RE = re.compile(
     r"(?:CHAPTER|ARTICLE|PART|SCHEDULE|APPENDIX|ANNEXURE)\s+(?:[IVXLCDM]+|\d+[A-Z]?|[A-Z])\b(?:\s*(?:[-:–—.]|[A-Z0-9])[^\n]{0,80})?"
     r"|(?:STATUTES?|ORDINANCES?|ACTS?|REGULATIONS?)\b(?:\s*(?:[-:–—.]|[A-Z0-9])[^\n]{0,80})?"
     r"|(?:Statute|Ordinance|Section|Regulation|Rule|Clause)\s+\d+[A-Za-z]?(?:[.\-]\d+)*(?:\s*\([A-Za-z0-9]+\))?(?:[.:]\s*[^\n]{0,100})?"
-    r"|\d{1,3}\.\s+[A-Z][^\n]{2,110}"
+    # A numbered line is a clause heading, but not a numbered list of
+    # people ("4. Dr. Harsh Mahajan, ..." in a list of members).
+    r"|\d{1,3}\.\s+(?!(?:Prof|Dr|Shri|Smt|Sh|Mr|Mrs|Ms|Km|Kum|Justice)\b\.?)[A-Z][^\n]{2,110}"
+    # Meeting minutes: "Agenda Item No. BM 90.08 : To maintain ..." (not a
+    # reference inside a sentence, like "vide Agenda Item No. AC 61.04)").
+    r"|Agenda\s+Item\s+No\.?\s*(?:[A-Z]{1,5}\s*)?\d+(?:\.\d+)*\.?(?!\s*\))(?:\s*[:\-–—][^\n]{0,160}|\s*)"
     r")\s*$",
     re.MULTILINE,
 )
@@ -21,7 +26,7 @@ HEADING_RE = re.compile(
 # restarts the clause count but keeps the instrument's name.
 TOP_LEVEL_RE = re.compile(
     r"^(?:CHAPTER|ARTICLE|PART|SCHEDULE|APPENDIX|ANNEXURE|STATUTES?|ORDINANCES?|ACTS?|REGULATIONS?"
-    r"|Statute|Ordinance|Regulation)\b",
+    r"|Statute|Ordinance|Regulation|Agenda\s+Item)\b",
 )
 INSTRUMENT_RE = re.compile(
     r"^(?:STATUTES?|ORDINANCES?|ACTS?|REGULATIONS?|Statute|Ordinance|Regulation)\b",

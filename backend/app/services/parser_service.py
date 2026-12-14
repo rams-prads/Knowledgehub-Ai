@@ -45,7 +45,7 @@ class ParserService:
          physical page (or None), "text": cleaned text}
 
     plus warnings collected in self.warnings (for example scanned pages
-    that could not be OCR'd), which ingestion stores on the document.
+    that could not be read), which ingestion stores on the document.
     """
 
     def __init__(self):
@@ -58,7 +58,12 @@ class ParserService:
         extension = Path(file_path).suffix.lower()
 
         if extension == ".pdf":
-            return self.extract_pages(file_path)
+            # Outside the web app (scripts, a local server) scans are read
+            # page by page right here.
+            from app.services.ocr_service import OcrService
+
+            ocr = OcrService() if OcrService.enabled() else None
+            return self.extract_pages(file_path, ocr_service=ocr)
 
         if extension == ".docx":
             return self._extract_docx(file_path)
@@ -72,26 +77,45 @@ class ParserService:
 
     # ------------------------------------------------------------------ PDF
 
-    def extract_pages(self, file_path: str) -> list[dict]:
+    def extract_pages(
+        self,
+        file_path: str,
+        ocr_texts: dict[int, str] | None = None,
+        ocr_notes: dict[int, str] | None = None,
+        ocr_service=None,
+    ) -> list[dict]:
+        """Every page of a PDF. A scanned page takes its text from
+        ocr_texts (pages already read, keyed by 1-based page index), else
+        from ocr_service read on the spot, else it stays empty with a
+        warning."""
 
         document = fitz.open(file_path)
 
         pages = []
         scanned_without_ocr = 0
         ocr_pages = 0
+        ocr_texts = ocr_texts or {}
+        noted = []
 
         try:
             for position, page in enumerate(document, start=1):
 
                 text = self._page_text(page)
 
-                # Little or no text layer but images present: a scan.
-                if len(text.strip()) < settings.OCR_MIN_TEXT_CHARS and page.get_images():
+                if self.is_scanned(page, text):
 
-                    ocr_text = self._ocr_page(page) if settings.OCR_ENABLED else None
+                    ocr_text = ocr_texts.get(position)
+
+                    if ocr_text is None and ocr_service is not None:
+                        reading = ocr_service.read_page(page)
+                        ocr_text = reading.text
+
+                        if reading.note:
+                            noted.append(f"page {position}: {reading.note}")
 
                     if ocr_text is None:
                         scanned_without_ocr += 1
+                        text = ""
                     else:
                         ocr_pages += 1
                         text = ocr_text
@@ -107,16 +131,54 @@ class ParserService:
         finally:
             document.close()
 
+        for position, note in sorted((ocr_notes or {}).items()):
+            noted.append(f"page {position}: {note}")
+
         if ocr_pages:
-            self.warnings.append(f"{ocr_pages} scanned page(s) were read with OCR; check quotes from them.")
+            self.warnings.append(
+                f"{ocr_pages} scanned page(s) were read with OCR."
+            )
+
+        if noted:
+            self.warnings.append("Pages to check: " + "; ".join(noted) + ".")
 
         if scanned_without_ocr:
             self.warnings.append(
-                f"{scanned_without_ocr} page(s) look scanned and have no text. Install Tesseract OCR "
-                "and re-index this document to make them searchable."
+                f"{scanned_without_ocr} page(s) look scanned and could not be read yet. "
+                "Re-index this document to try again."
             )
 
         return pages
+
+    # A full-page picture with at most this little real text is a scan.
+    SCAN_IMAGE_COVERAGE = 0.85
+
+    @classmethod
+    def is_scanned(cls, page, text: str) -> bool:
+        """A page whose words exist only as a picture.
+
+        Either it has (almost) no text layer but has images, or a picture
+        covers the whole page and its only text is the invisible layer a
+        scanner adds (usually poor OCR), which is read again here."""
+
+        if len(text.strip()) < settings.OCR_MIN_TEXT_CHARS:
+            return bool(page.get_images())
+
+        try:
+            area = abs(page.rect)
+            covered = max(
+                (abs(info["bbox"] & page.rect) for info in page.get_image_info()),
+                default=0,
+            )
+
+            if not area or covered / area < cls.SCAN_IMAGE_COVERAGE:
+                return False
+
+            # Render mode 3 ("type" 3 in a text trace) is invisible text.
+            return all(span.get("type") == 3 for span in page.get_texttrace())
+
+        except Exception:
+            return False
 
     def _page_text(self, page) -> str:
         """Plain text in reading order, with tables rendered as Markdown so
@@ -158,18 +220,6 @@ class ParserService:
         items.sort(key=lambda item: (round(item[0]), item[1]))
 
         return "\n".join(text for _, _, text in items)
-
-    def _ocr_page(self, page) -> str | None:
-        """OCR one page with Tesseract through PyMuPDF. None when Tesseract
-        is not installed (logged once per document)."""
-
-        try:
-            textpage = page.get_textpage_ocr(language=settings.OCR_LANGUAGE, dpi=300, full=True)
-            return page.get_text(textpage=textpage)
-
-        except Exception as error:
-            logger.info("OCR unavailable for page %s: %s", page.number + 1, error)
-            return None
 
     def _page_number(self, page, position: int) -> int:
         """The number printed on the page, falling back to its position.
