@@ -1,0 +1,8 @@
+// Example format only: these pages and phrases are illustrative, not taken from the real rule books.
+// Copy to eval/questions.jsonl and replace with real questions (python -m eval.generate drafts them for you).
+{"id": "q001", "question": "What is the quorum for a meeting of the Board of Management?", "answerable": true, "expected_pages": [52], "expected_sections": ["Board of Management"], "expected_phrases": ["one-third of the members"]}
+{"id": "q002", "question": "Within how many days can a student appeal a decision of the Grievance Committee?", "answerable": true, "expected_pages": [301, 302], "expected_sections": ["Ordinance 20"], "expected_phrases": ["within fifteen days"]}
+{"id": "q003", "question": "And what if the student is a PhD scholar?", "answerable": true, "history": [{"role": "user", "content": "Within how many days can a student appeal a decision of the Grievance Committee?"}, {"role": "assistant", "content": "Under Ordinance 20 a student may appeal within fifteen days..."}], "expected_sections": ["Ordinance 11"], "expected_phrases": []}
+{"id": "q004", "question": "Who appoints the Vice Chancellor?", "answerable": true, "expected_sections": ["Section 11"], "expected_phrases": ["shall be appointed by the Chancellor"]}
+{"id": "q050", "question": "What is the parking fee for visitors on the Dwarka campus?", "answerable": false}
+{"id": "q051", "question": "How many casual leaves does a hostel warden get each year?", "answerable": false}

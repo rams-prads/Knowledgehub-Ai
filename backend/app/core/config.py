@@ -2,11 +2,13 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    APP_NAME: str
-    DEBUG: bool
-    API_VERSION: str
-    DATABASE_URL: str
-    GEMINI_API_KEY: str
+    APP_NAME: str = "KnowledgeHub AI"
+    DEBUG: bool = False
+    API_VERSION: str = "v1"
+    DATABASE_URL: str = "postgresql://postgres:postgres@localhost:5432/knowledgehub"
+    # Empty means "no LLM configured": retrieval and search still work, and
+    # chat answers with a clear error instead of crashing at import time.
+    GEMINI_API_KEY: str = ""
     # Noise floor for the vector leg, calibrated for bge-small-en-v1.5
     # (its cosine similarities cluster lower than MiniLM's did).
     # Deliberately permissive: a blocked legit query is worse than one
@@ -23,7 +25,8 @@ class Settings(BaseSettings):
     CONTEXT_MAX_CHARS: int = 30000
 
     model_config = SettingsConfigDict(
-        env_file=".env"
+        env_file=".env",
+        extra="ignore",
     )
 
 
