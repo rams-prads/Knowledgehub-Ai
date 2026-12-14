@@ -75,9 +75,26 @@ export function useDocuments() {
     }
   }, []);
 
+  // Initial load. The state update happens in the promise callback, not
+  // synchronously in the effect body, which keeps react-hooks happy and
+  // avoids a cascading render on mount.
   useEffect(() => {
-    void refresh();
-  }, [refresh]);
+    let cancelled = false;
+
+    getDocuments()
+      .then((loaded) => {
+        if (!cancelled) {
+          setDocuments(loaded);
+        }
+      })
+      .catch(() => {
+        // Backend unreachable — keep the cached copy.
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // A tab left open goes stale the moment anything is uploaded from another
   // tab, browser, or machine. Re-read whenever this one comes back to the fore.
