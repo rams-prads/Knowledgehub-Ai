@@ -5,12 +5,15 @@ import { useEffect, useRef, useState } from "react";
  *
  * Rendered in Blender (see design/loader): the capital letters IPU are built
  * from 260 small maroon cubes, and the cubes move one by one through five
- * patterns. Orbit: the cubes peel off and circle in a tilted ring. Twist: a
- * wave turns each column of the word over, then a hop runs back. Globe: the
- * word curls into a ball that spins and opens out again. Swarm: the cubes fly
- * as one stream in a loop. Build: the word bursts into a cloud and rebuilds
- * row by row, dropping into place. Each pattern starts and ends on the same
- * resting word, so they play back to back and loop without a seam. 60 fps.
+ * patterns. Orbit: the cubes peel off onto a ring that turns, rises and dips
+ * in a wave and wobbles, with cubes leaping off it. Helix: the word unzips
+ * into a turning double helix and zips back. Globe: the word curls into a
+ * ball that spins and opens out again. Swarm: the cubes fly as one stream in
+ * a loop. Build: the word bursts into a cloud and rebuilds row by row,
+ * dropping into place. Every cube drifts on its own random path, a few pop
+ * out before each pattern, and moving cubes leave soft trails. Each pattern
+ * starts and ends on the same resting word, so they loop without a seam.
+ * About 35 seconds at 60 fps.
  *
  * The clip is one H.264 video per theme (every browser plays it, and with this
  * many moving cubes it comes out smaller than VP9), drawn on the page colour.
@@ -22,7 +25,7 @@ type Size = "xs" | "sm" | "md" | "lg";
 type Theme = "light" | "dark";
 
 /** Where each of the five patterns starts in the clip, in seconds. */
-export const LOADER_SEGMENTS = [0, 4.35, 7.6, 11.65, 15.55] as const;
+export const LOADER_SEGMENTS = [0, 7.7, 14.85, 21.572, 27.882] as const;
 
 const BASE = "/loader/voxel";
 
