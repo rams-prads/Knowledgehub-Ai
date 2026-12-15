@@ -3272,12 +3272,6 @@
   transform: translateY(-24%);
 }
 
-/* On the start screen it is the only thing moving: a little larger, and
- * tucked up under the crest so the pair reads as one group. */
-.boot .ipu-loader {
-  margin-top: -18px;
-}
-
 @keyframes loader-in {
   from {
     opacity: 0;

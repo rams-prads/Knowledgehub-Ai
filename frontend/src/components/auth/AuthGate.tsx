@@ -1,6 +1,5 @@
 import { Loader2 } from "lucide-react";
 
-import IpuLoader from "../common/IpuLoader";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 
@@ -75,7 +74,7 @@ export default function AuthGate({ children }: { children: ReactNode }) {
     return (
       <div aria-busy="true" aria-label="Loading" className="boot" role="status">
         <img alt="" className="boot-mark" src="/ipu-logo.png" />
-        <IpuLoader size="lg" />
+        <span aria-hidden="true" className="boot-bar" />
       </div>
     );
   }
