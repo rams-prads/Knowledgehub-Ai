@@ -11,6 +11,7 @@ import { useConversations } from "./hooks/useConversations";
 import { useDocuments } from "./hooks/useDocuments";
 import { useTheme } from "./hooks/useTheme";
 import { getHealth, getInfo } from "./services/api";
+import { readCurrentChat, saveCurrentChat } from "./services/currentChat";
 import type { RetrievalScope, ServerInfo } from "./types/api";
 import "./App.css";
 
@@ -18,7 +19,6 @@ type View = "ask" | "library";
 export type BackendStatus = "checking" | "healthy" | "offline";
 
 const scopeStorageKey = "knowledgehub.retrievalScope";
-const conversationStorageKey = "knowledgehub.conversationId";
 const collapsedStorageKey = "knowledgehub.sidebarCollapsed";
 
 export default function App() {
@@ -28,9 +28,8 @@ export default function App() {
   const { documents, sessionDocuments, addDocument, replaceDocument, removeDocument } = useDocuments();
   const history = useConversations();
   const [info, setInfo] = useState<ServerInfo | null>(null);
-  const [conversationId, setConversationId] = useState<string | null>(() =>
-    window.localStorage.getItem(conversationStorageKey),
-  );
+  // Per tab: a reload keeps the chat, a new tab opens a new one.
+  const [conversationId, setConversationId] = useState<string | null>(readCurrentChat);
   // Bumped to remount the chat when switching conversations.
   const [chatKey, setChatKey] = useState(0);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -55,11 +54,7 @@ export default function App() {
   }, [collapsed]);
 
   useEffect(() => {
-    if (conversationId) {
-      window.localStorage.setItem(conversationStorageKey, conversationId);
-    } else {
-      window.localStorage.removeItem(conversationStorageKey);
-    }
+    saveCurrentChat(conversationId);
   }, [conversationId]);
 
   useEffect(() => {
