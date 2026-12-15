@@ -1,3 +1,8 @@
+import time
+
+# When this module started importing, to time start-up from here.
+IMPORT_STARTED = time.perf_counter()
+
 import logging
 import threading
 from contextlib import asynccontextmanager
@@ -66,6 +71,37 @@ def check_auth_settings() -> None:
         )
 
 
+def alembic_config():
+
+    from alembic.config import Config
+
+    backend_dir = Path(__file__).resolve().parent
+    config = Config(str(backend_dir / "alembic.ini"))
+    config.set_main_option("script_location", str(backend_dir / "alembic"))
+
+    return config
+
+
+def migrations_pending() -> bool:
+    """True unless the database is already at the newest migration.
+
+    Most starts have nothing to migrate, and running Alembic's upgrade
+    anyway costs every cold start; reading the version is one query."""
+
+    from alembic.script import ScriptDirectory
+
+    heads = set(ScriptDirectory.from_config(alembic_config()).get_heads())
+
+    try:
+        with engine.connect() as connection:
+            rows = connection.exec_driver_sql("SELECT version_num FROM alembic_version").fetchall()
+    except Exception:
+        # No version table yet (a new database): migrate.
+        return True
+
+    return {row[0] for row in rows} != heads
+
+
 def run_migrations() -> None:
     """Bring the database schema up to date. Hosts without a shell
     (Vercel) can't run 'alembic upgrade head' by hand, so with
@@ -73,11 +109,8 @@ def run_migrations() -> None:
     instances that start together from migrating at once."""
 
     from alembic import command
-    from alembic.config import Config
 
-    backend_dir = Path(__file__).resolve().parent
-    config = Config(str(backend_dir / "alembic.ini"))
-    config.set_main_option("script_location", str(backend_dir / "alembic"))
+    config = alembic_config()
 
     with engine.connect() as connection:
         connection.exec_driver_sql("SELECT pg_advisory_lock(842117)")
@@ -144,27 +177,94 @@ def mark_stuck_documents(db) -> int:
     return len(stuck)
 
 
+# Output sizes of embedding models the app is known to use, so start-up can
+# check the stored vectors without loading the model first.
+KNOWN_DIMENSIONS = {
+    "BAAI/bge-small-en-v1.5": 384,
+    "BAAI/bge-base-en-v1.5": 768,
+    "BAAI/bge-large-en-v1.5": 1024,
+    "sentence-transformers/all-MiniLM-L6-v2": 384,
+}
+
+
+def load_models_in_background(reranker: bool) -> None:
+    """Load the embedding model (and the reranker) on a side thread.
+
+    Start-up used to wait for the embedding model to download and load,
+    so every cold request, even the sign-in page, paid for it. Now pages
+    that need no model answer at once, and a question's model load runs
+    while its question is being rewritten. A request that needs a model
+    before it is ready waits for it (the services load under a lock)."""
+
+    def load():
+
+        started = time.perf_counter()
+
+        try:
+            EmbeddingService().embed_query("warmup")
+            embed_ms = round((time.perf_counter() - started) * 1000)
+
+            rerank_ms = None
+
+            if reranker:
+                mark = time.perf_counter()
+                RerankerService().warm_up()
+                rerank_ms = round((time.perf_counter() - mark) * 1000)
+
+            logger.warning("Models loaded: embedding %s ms, reranker %s ms", embed_ms, rerank_ms)
+
+        except Exception:
+            logger.exception("Loading the models in the background failed; the first question will try again")
+
+    threading.Thread(target=load, name="model-warm-up", daemon=True).start()
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+
+    mark = time.perf_counter()
+    timings = {"imports": round((mark - IMPORT_STARTED) * 1000)}
+
+    def lap(name: str):
+
+        nonlocal mark
+        now = time.perf_counter()
+        timings[name] = round((now - mark) * 1000)
+        mark = now
 
     check_auth_settings()
 
     if settings.RUN_MIGRATIONS_ON_START:
-        run_migrations()
 
-    # Load the embedding model at startup instead of on the first request
+        if migrations_pending():
+            run_migrations()
+            lap("migrations run")
+
+        else:
+            lap("migrations checked, none pending")
+
     embedding_service = EmbeddingService()
-    embedding_service.embed_query("warmup")
 
-    # The reranker is larger; load it in the background so startup stays
-    # quick. A question asked before it finishes loading waits for it.
-    if settings.WARM_UP_MODELS:
-        threading.Thread(target=RerankerService().warm_up, daemon=True).start()
+    if embedding_service.loaded:
+        # Already in memory (tests, or a reused process): ask the model.
+        known_dimension = embedding_service.dimension
+    else:
+        known_dimension = KNOWN_DIMENSIONS.get(settings.EMBEDDING_MODEL_NAME)
+
+    if known_dimension is None:
+        # An unfamiliar model: load it now to learn its size, as before.
+        embedding_service.embed_query("warmup")
+        known_dimension = embedding_service.dimension
+        lap("embedding model loaded")
+
+    # Both models load on a side thread, so no request waits for them
+    # unless it needs one.
+    load_models_in_background(reranker=settings.RERANKER_ENABLED)
 
     db = SessionLocal()
 
     try:
-        check_vector_dimension(db, embedding_service.dimension)
+        check_vector_dimension(db, known_dimension)
         ensure_admin(db)
 
         mark_stuck_documents(db)
@@ -177,6 +277,11 @@ async def lifespan(app: FastAPI):
 
     finally:
         db.close()
+
+    lap("database checks")
+
+    # WARNING so it shows in hosted logs, where INFO lines are hidden.
+    logger.warning("Start-up timings (ms): %s", timings)
 
     if not settings.GEMINI_API_KEY and not settings.GROQ_API_KEY:
         logger.warning("No AI model key is set (GEMINI_API_KEY or GROQ_API_KEY): search works, chat answers will not.")

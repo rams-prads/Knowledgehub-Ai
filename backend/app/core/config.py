@@ -25,6 +25,14 @@ class Settings(BaseSettings):
     # How many times an answer that Gemini drops partway is written again.
     LLM_STREAM_RESTARTS: int = 2
     LLM_TIMEOUT_SECONDS: int = 120
+    # A streamed Gemini answer that sends nothing for this long is given up
+    # and the next model (Groq) asked. It bounds the wait for the first
+    # words and any silence after them; the answer as a whole may still
+    # run up to the question's time budget. 0 = use LLM_TIMEOUT_SECONDS.
+    GEMINI_STREAM_SILENCE_SECONDS: int = 25
+    # Most seconds the question rewrite may take across Gemini models
+    # before search goes ahead with the rule-based rewrite.
+    QUERY_REWRITE_BUDGET_SECONDS: int = 12
     # Total seconds one question may spend waiting on Gemini across retries
     # and fallback models (0 = no limit). Set it below the host's request
     # limit (Vercel Hobby stops a request at 300 s) so the user gets a clear
@@ -66,7 +74,8 @@ class Settings(BaseSettings):
     # Where downloaded models are cached. Empty = the library default.
     # Serverless hosts can only write to /tmp.
     MODEL_CACHE_DIR: str = ""
-    # Load the models when the server starts instead of on first use.
+    # No longer used: both models now load on a side thread at start-up
+    # (see main.load_models_in_background), which slows no request.
     WARM_UP_MODELS: bool = True
     # Changing the model needs a re-embed: Changing it needs a re-embed:
     #     python -m scripts.reembed_all --rebuild
