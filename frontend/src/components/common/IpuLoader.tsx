@@ -3,27 +3,31 @@ import { useEffect, useRef, useState } from "react";
 /**
  * The little 3D "IPU" that plays while the page waits.
  *
- * Rendered in Blender (see design/loader): three short animations. Bounce: the
- * dot hops off the I, bounces on the P and is flung home by the U. Rally: the
- * letters jump to head the dot to each other. Swirl: the dot swoops around the
- * word while the letters turn to watch. Each one starts and ends on the same
- * resting pose, so they play back to back and loop without a seam.
+ * Rendered in Blender (see design/loader): the capital letters IPU are built
+ * from 260 small maroon cubes, and the cubes move one by one through five
+ * patterns. Orbit: the cubes peel off and circle in a tilted ring. Twist: a
+ * wave turns each column of the word over, then a hop runs back. Globe: the
+ * word curls into a ball that spins and opens out again. Swarm: the cubes fly
+ * as one stream in a loop. Build: the word bursts into a cloud and rebuilds
+ * row by row, dropping into place. Each pattern starts and ends on the same
+ * resting word, so they play back to back and loop without a seam. 60 fps.
  *
- * The clip is a small video drawn on the page colour. A blend mode lets the
- * page show through, so it sits on any surface without a box around it.
+ * The clip is one H.264 video per theme (every browser plays it, and with this
+ * many moving cubes it comes out smaller than VP9), drawn on the page colour.
+ * A blend mode lets the page show through, so it sits on any surface without
+ * a box around it.
  */
 
 type Size = "xs" | "sm" | "md" | "lg";
 type Theme = "light" | "dark";
 
-/** Where each of the three animations starts in the clip, in seconds. */
-export const LOADER_SEGMENTS = [0, 4.334, 7.815] as const;
+/** Where each of the five patterns starts in the clip, in seconds. */
+export const LOADER_SEGMENTS = [0, 4.35, 7.6, 11.65, 15.55] as const;
 
-const BASE = "/loader/ipu";
+const BASE = "/loader/voxel";
 
 function sources(theme: Theme) {
   return {
-    webm: `${BASE}-${theme}.webm`,
     mp4: `${BASE}-${theme}.mp4`,
     still: `${BASE}-${theme}-still.webp`,
   };
@@ -58,16 +62,14 @@ function useReducedMotion(): boolean {
   return reduced;
 }
 
-// Each new wait opens on the next animation, so short waits don't always show the same one.
+// Each new wait opens on the next pattern, so short waits don't always show the same one.
 let nextSegment = 0;
 
 /** Warm the browser cache so the first wait already has the clip. */
 export function preloadIpuLoader() {
   if (typeof window === "undefined" || typeof fetch !== "function") return;
   const run = () => {
-    const probe = document.createElement("video");
-    const theme = currentTheme();
-    const src = probe.canPlayType?.('video/webm; codecs="vp9"') ? sources(theme).webm : sources(theme).mp4;
+    const src = sources(currentTheme()).mp4;
     fetch(src, { priority: "low" } as RequestInit).catch(() => undefined);
   };
   const idle = (window as Window & { requestIdleCallback?: (cb: () => void) => number }).requestIdleCallback;
@@ -130,7 +132,6 @@ export default function IpuLoader({ size = "sm", className }: IpuLoaderProps) {
         ref={videoRef}
         tabIndex={-1}
       >
-        <source src={src.webm} type='video/webm; codecs="vp9"' />
         <source src={src.mp4} type="video/mp4" />
       </video>
     </span>

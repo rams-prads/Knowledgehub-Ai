@@ -1545,7 +1545,7 @@
   align-items: center;
   gap: 2px;
   min-height: 44px;
-  margin-left: -13px;
+  margin-left: -9px;
   color: var(--text-3);
   font-size: 14.5px;
 }
@@ -3240,8 +3240,8 @@
   background: transparent;
   animation: loader-in 420ms var(--ease-out) both;
   /* Video compression leaves the outermost pixels a shade off the page
-   * colour, which can show as a faint box edge. Fade the outer 4% (the dot
-   * and letters stay inside the middle 90%). */
+   * colour, which can show as a faint box edge. Fade the outer 4% (the
+   * cubes stay inside the middle 90%). */
   -webkit-mask-image:
     linear-gradient(to right, transparent, #000 4%, #000 96%, transparent),
     linear-gradient(to bottom, transparent, #000 4%, #000 96%, transparent);
@@ -3260,17 +3260,9 @@
   mix-blend-mode: lighten;
 }
 
-/* The clip keeps room above the letters for the dot's arcs, so the letters
- * sit low in the frame (their middle is at 74% of its height). Beside text
- * or inside an icon tile, lift the clip so the letters line up with the words
- * or the tile's middle; the dot is still free to arc above. The -13px pulls
- * the I onto the text edge (the frame has 20% empty room on its left). */
-.thinking .ipu-loader,
-.viewer-loading .ipu-loader,
-.ipu-loader.intake-loader,
-.doc-icon .ipu-loader {
-  transform: translateY(-24%);
-}
+/* The letters sit in the middle of the clip, with 13% empty room on each
+ * side for the cubes to move into. Beside text, the -9px margin on the row
+ * pulls the I onto the text edge. */
 
 @keyframes loader-in {
   from {
@@ -3292,7 +3284,7 @@
   display: flex;
   align-items: center;
   gap: 2px;
-  margin-left: -13px;
+  margin-left: -9px;
 }
 
 .intake-loader {
