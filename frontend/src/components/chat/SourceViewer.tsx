@@ -1,6 +1,8 @@
 import { ChevronDown, ChevronUp, ExternalLink, FileText, X } from "lucide-react";
 import { useEffect, useState } from "react";
 
+import IpuLoader from "../common/IpuLoader";
+
 import { documentFileUrl, getChunks } from "../../services/api";
 import type { ChunkRecord, SourceRecord } from "../../types/api";
 import { pageText, reflow } from "./sourceUtils";
@@ -101,7 +103,12 @@ export default function SourceViewer({ source, onClose }: SourceViewerProps) {
 
           <section aria-label="Passage" className="viewer-text">
             {failed && chunks.length === 0 ? <p className="viewer-muted">The passage could not be loaded.</p> : null}
-            {loaded?.key !== sourceKey && !failed ? <p className="viewer-muted">Loading the text around it...</p> : null}
+            {loaded?.key !== sourceKey && !failed ? (
+              <p className="viewer-muted viewer-loading" role="status">
+                <IpuLoader size="sm" />
+                <span className="shimmer">Loading the text around it...</span>
+              </p>
+            ) : null}
             {chunks.map((chunk) => {
               const cited = chunk.chunk_index === source.chunk_index;
               return (

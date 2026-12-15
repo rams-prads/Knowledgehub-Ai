@@ -1543,31 +1543,11 @@
 .thinking {
   display: inline-flex;
   align-items: center;
-  gap: 12px;
-  min-height: 30px;
+  gap: 2px;
+  min-height: 44px;
+  margin-left: -13px;
   color: var(--text-3);
   font-size: 14.5px;
-}
-
-.thinking-mark {
-  display: inline-flex;
-  gap: 4px;
-}
-
-.thinking-mark span {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--navy-text);
-  animation: dot 1.2s var(--ease) infinite;
-}
-
-.thinking-mark span:nth-child(2) {
-  animation-delay: 0.15s;
-}
-
-.thinking-mark span:nth-child(3) {
-  animation-delay: 0.3s;
 }
 
 .shimmer {
@@ -2667,9 +2647,9 @@
 }
 
 .boot-mark {
-  width: 72px;
+  width: 56px;
   height: auto;
-  animation: breathe 1.8s var(--ease) infinite;
+  animation: fade var(--base) var(--ease-out) both;
 }
 
 .boot-bar {
@@ -3220,4 +3200,101 @@
   border-radius: 50%;
   padding: 2px;
   box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+
+
+/* ------------------------------------------------------------ IPU loader
+ * A small Blender-rendered clip, drawn on the page colour. Multiply (light)
+ * and lighten (dark) let the surface underneath show through, so there is
+ * never a box around it.
+ */
+
+.ipu-loader {
+  display: inline-block;
+  flex: none;
+  width: 66px;
+  aspect-ratio: 3 / 2;
+  line-height: 0;
+  pointer-events: none;
+  user-select: none;
+}
+
+.ipu-loader.is-xs {
+  width: 44px;
+}
+
+.ipu-loader.is-md {
+  width: 104px;
+}
+
+.ipu-loader.is-lg {
+  width: 144px;
+}
+
+.ipu-loader video,
+.ipu-loader img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: transparent;
+  animation: loader-in 420ms var(--ease-out) both;
+}
+
+.ipu-loader.is-light video {
+  mix-blend-mode: multiply;
+}
+
+.ipu-loader.is-dark video {
+  mix-blend-mode: lighten;
+}
+
+/* The clip keeps room above the letters for the dot's arcs, so the letters
+ * sit low in the frame (their middle is at 74% of its height). Beside text
+ * or inside an icon tile, lift the clip so the letters line up with the words
+ * or the tile's middle; the dot is still free to arc above. The -13px pulls
+ * the I onto the text edge (the frame has 20% empty room on its left). */
+.thinking .ipu-loader,
+.viewer-loading .ipu-loader,
+.ipu-loader.intake-loader,
+.doc-icon .ipu-loader {
+  transform: translateY(-24%);
+}
+
+/* On the start screen it is the only thing moving: a little larger, and
+ * tucked up under the crest so the pair reads as one group. */
+.boot .ipu-loader {
+  margin-top: -18px;
+}
+
+@keyframes loader-in {
+  from {
+    opacity: 0;
+  }
+}
+
+.opening {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 56px 0 32px;
+  color: var(--text-3);
+  font-size: 13.5px;
+}
+
+.viewer-loading {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: -13px;
+}
+
+.intake-loader {
+  width: 56px;
+  margin: 0 -4px 0 -6px;
+}
+
+.doc.is-processing .doc-icon {
+  overflow: hidden;
 }
