@@ -20,7 +20,9 @@ import logging
 import re
 from dataclasses import dataclass, field
 
+from app.core import tuning
 from app.core.config import settings
+from app.core.timing import Timer
 from app.providers.gemini_provider import ChatTurn
 
 logger = logging.getLogger(__name__)
@@ -139,24 +141,31 @@ class QueryService:
 
         return self._llm
 
-    def plan(self, question: str, history: list[ChatTurn] | None = None) -> QueryPlan:
+    def plan(
+        self, question: str, history: list[ChatTurn] | None = None, timer: Timer | None = None
+    ) -> QueryPlan:
 
         history = history or []
 
         if SMALL_TALK.match(question):
             return QueryPlan(question, question, needs_retrieval=False, rewritten_by="rules")
 
-        if settings.QUERY_REWRITE_ENABLED and settings.GEMINI_API_KEY:
+        if tuning.get("QUERY_REWRITE_ENABLED") and settings.GEMINI_API_KEY:
 
             try:
-                return self._plan_with_llm(question, history)
+                return self._plan_with_llm(question, history, timer)
 
             except Exception as error:  # never let rewriting break search
                 logger.warning("Query rewrite failed, using rule-based fallback: %s", error)
 
+                if timer:
+                    timer.event("rewrite failed, using rules", error=str(error)[:160])
+
         return self._plan_with_rules(question, history)
 
-    def _plan_with_llm(self, question: str, history: list[ChatTurn]) -> QueryPlan:
+    def _plan_with_llm(self, question: str, history: list[ChatTurn], timer: Timer | None = None) -> QueryPlan:
+
+        extra = {"timer": timer} if timer is not None else {}
 
         result = self.llm.generate_json(
             REWRITE_PROMPT.format(
@@ -165,6 +174,7 @@ class QueryService:
                 count=max(settings.MULTI_QUERY_COUNT - 1, 0),
             ),
             schema=REWRITE_SCHEMA,
+            **extra,
         )
 
         standalone = (result.get("standalone_question") or "").strip() or question

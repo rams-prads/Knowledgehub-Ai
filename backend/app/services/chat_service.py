@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.core.timing import Timer, clock
 from app.database.database import SessionLocal
 from app.prompts.prompt_builder import PromptBuilder
 from app.prompts.templates import SMALL_TALK_PROMPT
@@ -119,6 +120,8 @@ class Prepared:
     # Builds the prompt again within a character budget, keeping the most
     # relevant extracts (used for models with a small token allowance).
     compact: Callable[[int], str] | None = None
+    # Stage timings for this question.
+    timer: Timer = field(default_factory=Timer)
 
     @property
     def hits(self) -> list[Hit]:
@@ -189,10 +192,15 @@ class ChatService:
             else None
         )
 
+        timer = Timer()
+        mark = clock()
         history = self.history_turns(request, saved)
-        plan = self.query.plan(request.query, history)
+        mark = timer.add("load history", mark)
+        plan = self.query.plan(request.query, history, timer=timer)
+        timer.add("rewrite question", mark)
+        timer.note("rewritten_by", plan.rewritten_by)
 
-        return Prepared(plan=plan, history=history)
+        return Prepared(plan=plan, history=history, timer=timer)
 
     def search(self, prepared: Prepared, request: ChatRequest, db: Session) -> Prepared:
 
@@ -211,7 +219,9 @@ class ChatService:
             top_k=top_k,
             document_id=request.document_id,
             document_ids=request.document_ids,
+            timer=prepared.timer,
         )
+        mark = clock()
 
         if not prepared.result.hits:
             prepared.fixed_answer = not_found_answer(prepared.result)
@@ -226,6 +236,8 @@ class ChatService:
             request.query, context, prepared.plan.standalone
         )
         prepared.compact = self._compactor(request, prepared)
+        prepared.timer.add("build prompt", mark)
+        prepared.timer.note("prompt_chars", len(prepared.prompt) + len(prepared.system or ""))
 
         return prepared
 
@@ -352,11 +364,16 @@ class ChatService:
                 else:
                     yield sse_event("status", {"stage": "writing", "message": "Writing the answer"})
                     pieces = []
+                    timer = prepared.timer
+                    llm_started = clock()
+                    first_at = None
 
                     for piece in self.llm.generate_answer_stream(
                         prepared.prompt, system=prepared.system, history=prepared.history,
-                        compact=prepared.compact,
+                        compact=prepared.compact, timer=timer,
                     ):
+                        if first_at is None and piece is not RESTART:
+                            first_at = clock()
                         if piece is RESTART:
                             # The model dropped the answer partway (or the
                             # next model took over) and it is being written
@@ -370,8 +387,19 @@ class ChatService:
                         yield sse_event("delta", {"text": piece})
 
                     answer = "".join(pieces)
+                    finished = clock()
 
+                    if first_at is not None:
+                        timer.stages["answer: wait for first words"] = (first_at - llm_started) * 1000
+                        timer.stages["answer: write the rest"] = (finished - first_at) * 1000
+                    else:
+                        timer.stages["answer: wait for first words"] = (finished - llm_started) * 1000
+
+                    timer.note("answer_chars", len(answer))
+
+                mark = clock()
                 payload = self._final_payload(prepared, answer)
+                mark = prepared.timer.add("check quotes", mark)
 
                 if payload["verification"] is not None:
                     yield sse_event("verification", payload["verification"])
@@ -383,6 +411,13 @@ class ChatService:
                 except Exception:
                     logger.exception("Saving the conversation failed")
                     db.rollback()
+
+                prepared.timer.add("save chat", mark)
+                timings = prepared.timer.as_dict()
+                done["timings"] = timings
+                # One line per question in the host's logs (warning level,
+                # so it shows whatever the log level).
+                logger.warning("Question timings: %s", json.dumps(timings))
 
                 yield sse_event("done", done)
 

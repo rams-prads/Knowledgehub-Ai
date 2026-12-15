@@ -19,6 +19,7 @@ import httpx
 from google import genai
 from google.genai import errors, types
 
+from app.core import tuning
 from app.core.config import settings
 
 logger = logging.getLogger(__name__)
@@ -98,9 +99,20 @@ class GeminiProvider:
 
         return contents
 
-    def _config(self, system: str | None, json_schema: dict | None = None, temperature=None):
+    def _config(
+        self,
+        system: str | None,
+        json_schema: dict | None = None,
+        temperature=None,
+        thinking: str | None = None,
+    ):
 
         options = {}
+
+        thinking = (thinking or "").strip().upper()
+
+        if thinking:
+            options["thinking_config"] = types.ThinkingConfig(thinking_level=thinking)
 
         if system:
             options["system_instruction"] = system
@@ -124,6 +136,22 @@ class GeminiProvider:
 
         # Network-level failures (timeouts, dropped connections).
         return isinstance(error, (httpx.TransportError, TimeoutError, ConnectionError))
+
+    @staticmethod
+    def _thinking_refused(error: Exception, config) -> bool:
+        """A model that takes no thinking level refuses the request (400)."""
+
+        return (
+            getattr(config, "thinking_config", None) is not None
+            and isinstance(error, errors.APIError)
+            and error.code == 400
+            and "thinking" in str(error).lower()
+        )
+
+    @staticmethod
+    def _without_thinking(config):
+
+        return config.model_copy(update={"thinking_config": None})
 
     @staticmethod
     def _is_quota(error: Exception) -> bool:
@@ -169,8 +197,10 @@ class GeminiProvider:
 
         return config.model_copy(update={"http_options": types.HttpOptions(timeout=remaining * 1000)})
 
-    def _with_fallback(self, models: list[str], call, deadline: float | None = None):
-        """Run call(model) across the fallback chain with retries."""
+    def _with_fallback(self, models: list[str], call, deadline: float | None = None, state: dict | None = None):
+        """Run call(model) across the fallback chain with retries. When
+        state holds the request config and a model refuses its thinking
+        level, the config loses the thinking level and the call is retried."""
 
         last_error = None
         deadline = deadline if deadline is not None else self._deadline()
@@ -190,6 +220,11 @@ class GeminiProvider:
                 except Exception as error:
 
                     last_error = error
+
+                    if state is not None and self._thinking_refused(error, state["config"]):
+                        logger.warning("Gemini %s takes no thinking level, asking without one", model)
+                        state["config"] = self._without_thinking(state["config"])
+                        continue
 
                     if not self._is_transient(error):
                         raise
@@ -221,15 +256,15 @@ class GeminiProvider:
     ) -> str:
 
         contents = self._contents(prompt, history)
-        config = self._config(system)
+        state = {"config": self._config(system, thinking=tuning.get("GEMINI_THINKING_LEVEL"))}
 
         def call(model, deadline):
             response = self.client.models.generate_content(
-                model=model, contents=contents, config=self._call_config(config, deadline)
+                model=model, contents=contents, config=self._call_config(state["config"], deadline)
             )
             return response.text or ""
 
-        return self._with_fallback(models or settings.gemini_models, call, deadline)
+        return self._with_fallback(models or settings.gemini_models, call, deadline, state)
 
     def generate_json(
         self,
@@ -240,17 +275,22 @@ class GeminiProvider:
     ) -> dict:
 
         contents = self._contents(prompt, None)
-        config = self._config(system, json_schema=schema)
+        state = {
+            "config": self._config(
+                system, json_schema=schema, thinking=tuning.get("GEMINI_FAST_THINKING_LEVEL")
+            )
+        }
 
         def call(model, deadline):
             response = self.client.models.generate_content(
-                model=model, contents=contents, config=self._call_config(config, deadline)
+                model=model, contents=contents, config=self._call_config(state["config"], deadline)
             )
             return json.loads(response.text or "{}")
 
         return self._with_fallback(
             models or [settings.GEMINI_FAST_MODEL, *settings.gemini_models],
             call,
+            state=state,
         )
 
     def generate_stream(
@@ -273,7 +313,7 @@ class GeminiProvider:
         LLM_DEADLINE_SECONDS budget (or the deadline passed in)."""
 
         contents = self._contents(prompt, history)
-        config = self._config(system)
+        config = self._config(system, thinking=tuning.get("GEMINI_THINKING_LEVEL"))
         last_error = None
         deadline = deadline if deadline is not None else self._deadline()
         restarts = 0
@@ -299,6 +339,12 @@ class GeminiProvider:
                     raise
 
                 except Exception as error:
+
+                    if not produced and self._thinking_refused(error, config):
+                        logger.warning("Gemini %s takes no thinking level, asking without one", model)
+                        config = self._without_thinking(config)
+                        last_error = error
+                        continue
 
                     if not self._is_transient(error):
                         raise

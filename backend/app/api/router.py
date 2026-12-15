@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends
 
-from app.api.deps import require_user
-from app.api.routes import auth, chat, conversations, document, health, search
+from app.api.deps import require_admin, require_user
+from app.api.routes import auth, bench, chat, conversations, document, health, search
 
 api_router = APIRouter()
 
@@ -15,3 +15,6 @@ api_router.include_router(document.router, dependencies=signed_in)
 api_router.include_router(search.router, dependencies=signed_in)
 api_router.include_router(chat.router, dependencies=signed_in)
 api_router.include_router(conversations.router, dependencies=signed_in)
+
+# Speed test: administrators only.
+api_router.include_router(bench.router, dependencies=[Depends(require_admin)])

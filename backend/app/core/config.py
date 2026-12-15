@@ -30,6 +30,15 @@ class Settings(BaseSettings):
     # limit (Vercel Hobby stops a request at 300 s) so the user gets a clear
     # message instead of a request that is cut off.
     LLM_DEADLINE_SECONDS: int = 0
+    # How much Gemini 3 models think before answering: minimal, low,
+    # medium or high. Empty = the model's own default. Thinking happens
+    # before the first word, so it is most of the wait for an answer.
+    GEMINI_THINKING_LEVEL: str = ""
+    # The same for the query rewrite on GEMINI_FAST_MODEL.
+    GEMINI_FAST_THINKING_LEVEL: str = ""
+    # Order the answer models are tried in: gemini (GEMINI_MODEL), groq,
+    # lite (GEMINI_FALLBACK_MODELS). Models left out are not used.
+    ANSWER_CHAIN: str = "gemini,groq,lite"
 
     # Groq, the second model. Answers go to GEMINI_MODEL first, then to
     # Groq when Gemini is out of free quota or overloaded, then to
@@ -98,6 +107,8 @@ class Settings(BaseSettings):
     # Query understanding: turns follow-ups into standalone questions and
     # adds alternative phrasings in statutory vocabulary.
     QUERY_REWRITE_ENABLED: bool = True
+    # Who rewrites the question: gemini (GEMINI_FAST_MODEL) or groq.
+    QUERY_REWRITE_PROVIDER: str = "gemini"
     MULTI_QUERY_COUNT: int = 3
     # Earlier messages sent along with each question (conversation memory).
     HISTORY_MESSAGES: int = 8

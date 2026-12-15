@@ -16,7 +16,9 @@ import time
 import httpx
 from google.genai import errors as genai_errors
 
+from app.core import tuning
 from app.core.config import settings
+from app.core.timing import Timer
 from app.providers.gemini_provider import (
     RESTART,
     ChatTurn,
@@ -80,12 +82,22 @@ class LLMService:
             # Query rewriting stays on Gemini's fast model, as before. It
             # does not fall back to Groq: Groq's per-minute token cap is kept
             # for the answer, and search has a rule-based fallback anyway.
-            return [
-                ("gemini", lambda a: gemini.generate_json(
-                    a["prompt"], schema=a["schema"], system=a["system"],
-                    models=[settings.GEMINI_FAST_MODEL, *settings.gemini_models],
-                )),
-            ]
+            gemini_json = ("gemini", lambda a: gemini.generate_json(
+                a["prompt"], schema=a["schema"], system=a["system"],
+                models=[settings.GEMINI_FAST_MODEL, *settings.gemini_models],
+            ))
+
+            # QUERY_REWRITE_PROVIDER=groq asks Groq first (faster), with
+            # Gemini's fast model as the fallback.
+            if str(tuning.get("QUERY_REWRITE_PROVIDER")).strip().lower() == "groq" and self.groq.configured:
+                return [
+                    (f"groq {settings.GROQ_MODEL}", lambda a: self.groq.generate_json(
+                        a["prompt"], schema=a["schema"], system=a["system"],
+                    )),
+                    gemini_json,
+                ]
+
+            return [gemini_json]
 
         method = "generate_stream" if kind == "stream" else "generate"
 
@@ -100,24 +112,27 @@ class LLMService:
             if self.groq.configured:
                 main_deadline = deadline - min(GROQ_RESERVE_SECONDS, settings.LLM_DEADLINE_SECONDS / 2)
 
-        stages = [
-            (f"gemini {main[0]}", lambda a: getattr(gemini, method)(
+        available = {
+            "gemini": (f"gemini {main[0]}", lambda a: getattr(gemini, method)(
                 a["prompt"], system=a["system"], history=a["history"], models=main,
                 deadline=main_deadline,
             )),
-            (f"groq {settings.GROQ_MODEL}", lambda a: getattr(self.groq, method)(
+            "groq": (f"groq {settings.GROQ_MODEL}", lambda a: getattr(self.groq, method)(
                 a["prompt"], system=a["system"], history=a["history"], compact=compact,
                 deadline=deadline,
             )),
-        ]
+        }
 
         if rest:
-            stages.append((f"gemini {', '.join(rest)}", lambda a: getattr(gemini, method)(
+            available["lite"] = (f"gemini {', '.join(rest)}", lambda a: getattr(gemini, method)(
                 a["prompt"], system=a["system"], history=a["history"], models=rest,
                 deadline=deadline,
-            )))
+            ))
 
-        return stages
+        order = [name.strip().lower() for name in str(tuning.get("ANSWER_CHAIN")).split(",")]
+        stages = [available[name] for name in dict.fromkeys(order) if name in available]
+
+        return stages or list(available.values())
 
     @staticmethod
     def _give_up(configured: bool, last_error: Exception | None, not_configured: Exception | None):
@@ -127,16 +142,24 @@ class LLMService:
 
         raise LLMUnavailableError(ALL_BUSY) from last_error
 
-    def _run(self, stages, arguments):
+    def _run(self, stages, arguments, timer: Timer | None = None, label: str = "answer"):
 
         last_error = not_configured = None
         configured = False
 
         for name, call in stages:
 
+            if timer:
+                timer.event(f"{label}: trying {name}")
+
             try:
                 result = call(arguments)
                 logger.info("Answered by %s", name)
+
+                if timer:
+                    timer.event(f"{label}: done by {name}")
+                    timer.note(f"{label}_model", name)
+
                 return result
 
             except LLMNotConfiguredError as error:
@@ -146,6 +169,9 @@ class LLMService:
                 configured = True
                 last_error = error
                 logger.warning("%s unavailable, trying the next model: %s", name, error)
+
+                if timer:
+                    timer.event(f"{label}: {name} failed", error=str(error)[:160])
 
         self._give_up(configured, last_error, not_configured)
 
@@ -157,11 +183,13 @@ class LLMService:
         system: str | None = None,
         history: list[ChatTurn] | None = None,
         compact: Compact | None = None,
+        timer: Timer | None = None,
     ) -> str:
 
         return self._run(
             self._stages("answer", compact),
             {"prompt": prompt, "system": system, "history": history},
+            timer,
         )
 
     def generate_answer_stream(
@@ -170,6 +198,7 @@ class LLMService:
         system: str | None = None,
         history: list[ChatTurn] | None = None,
         compact: Compact | None = None,
+        timer: Timer | None = None,
     ):
 
         arguments = {"prompt": prompt, "system": system, "history": history}
@@ -179,18 +208,36 @@ class LLMService:
         for name, call in self._stages("stream", compact):
 
             produced = False
+            first = True
+
+            if timer:
+                timer.event(f"answer: trying {name}")
 
             try:
                 for piece in call(arguments):
 
                     if piece is RESTART:
                         produced = False
+                        first = True
+
+                        if timer:
+                            timer.event(f"answer: {name} stopped partway, writing again")
                     else:
                         produced = True
+
+                        if first and timer:
+                            timer.event(f"answer: first words from {name}")
+
+                        first = False
 
                     yield piece
 
                 logger.info("Answered by %s", name)
+
+                if timer:
+                    timer.event(f"answer: done by {name}")
+                    timer.note("answer_model", name)
+
                 return
 
             except LLMNotConfiguredError as error:
@@ -201,15 +248,22 @@ class LLMService:
                 last_error = error
                 logger.warning("%s unavailable, trying the next model: %s", name, error)
 
+                if timer:
+                    timer.event(f"answer: {name} failed", error=str(error)[:160])
+
                 # The next model writes the answer from the start.
                 if produced:
                     yield RESTART
 
         self._give_up(configured, last_error, not_configured)
 
-    def generate_json(self, prompt: str, schema: dict, system: str | None = None) -> dict:
+    def generate_json(
+        self, prompt: str, schema: dict, system: str | None = None, timer: Timer | None = None
+    ) -> dict:
 
         return self._run(
             self._stages("json"),
             {"prompt": prompt, "schema": schema, "system": system},
+            timer,
+            label="rewrite",
         )

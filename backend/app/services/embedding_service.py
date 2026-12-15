@@ -19,6 +19,11 @@ class EmbeddingService:
     _lock = threading.Lock()
 
     @property
+    def loaded(self) -> bool:
+
+        return EmbeddingService._model is not None
+
+    @property
     def model(self):
 
         if EmbeddingService._model is None:

@@ -20,7 +20,9 @@ from dataclasses import dataclass
 from sqlalchemy import and_, func, or_, text
 from sqlalchemy.orm import Session, joinedload
 
+from app.core import tuning
 from app.core.config import settings
+from app.core.timing import Timer, clock
 from app.models.chunk import Chunk
 from app.services.embedding_service import EmbeddingService
 from app.services.query_service import QueryPlan
@@ -90,8 +92,10 @@ class RetrievalService:
         document_id: str | None = None,
         document_ids: list[str] | None = None,
         with_neighbors: bool = True,
+        timer: Timer | None = None,
     ) -> RetrievalResult:
 
+        timer = timer or Timer()
         top_k = min(top_k or settings.TOP_K, settings.MAX_TOP_K)
 
         # An explicit empty scope can never match anything.
@@ -99,26 +103,45 @@ class RetrievalService:
             return RetrievalResult([], None, False, [])
 
         queries = plan.all_queries or [plan.original]
+        mark = clock()
+
+        if not self.embedding.loaded:
+            self.embedding.model
+            mark = timer.add("embed model load", mark)
+
         embeddings = self.embedding.embed_queries(queries)
         primary = embeddings[0]
+        mark = timer.add("embed queries", mark)
+        timer.note("search_phrasings", len(queries))
 
         scope = self._scope_filters(document_id, document_ids)
 
         legs = [self._vector_candidates(db, emb, primary, scope) for emb in embeddings]
+        mark = timer.add("vector search", mark)
         legs.append(self._keyword_candidates(db, plan.keyword_query, primary, scope))
+        mark = timer.add("keyword search", mark)
         legs.append(self._reference_candidates(db, " ".join([plan.original, plan.standalone]), primary, scope))
+        mark = timer.add("reference search", mark)
 
-        pool_size = settings.RERANK_POOL if self.reranker.available else top_k
+        pool_size = tuning.get("RERANK_POOL") if self.reranker.available else top_k
         pool = self._fuse(legs, pool_size)
+        mark = timer.add("fuse", mark)
 
         if not pool:
             return RetrievalResult([], None, False, [])
 
         reranked = False
+
+        if self.reranker.available and not self.reranker.loaded:
+            self.reranker._load()
+            mark = timer.add("rerank model load", mark)
+
         scores = self.reranker.score(
             plan.standalone,
             [self._rerank_text(hit.chunk) for hit in pool],
         )
+        mark = timer.add("rerank", mark)
+        timer.note("rerank_pool", len(pool))
 
         if scores is not None:
             reranked = True
@@ -138,6 +161,7 @@ class RetrievalService:
 
         if with_neighbors:
             result.hits = self._expand_with_neighbors(db, hits)
+            timer.add("neighbour chunks", mark)
 
         return result
 
