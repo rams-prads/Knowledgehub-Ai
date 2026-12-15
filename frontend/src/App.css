@@ -1544,7 +1544,7 @@
   display: inline-flex;
   align-items: center;
   gap: 10px;
-  min-height: 40px;
+  min-height: 44px;
   margin-left: -6px;
   color: var(--text-3);
   font-size: 14.5px;
@@ -3212,7 +3212,7 @@
 .ipu-loader {
   display: inline-block;
   flex: none;
-  width: 60px;
+  width: 66px;
   aspect-ratio: 3 / 2;
   line-height: 0;
   pointer-events: none;
@@ -3220,11 +3220,11 @@
 }
 
 .ipu-loader.is-xs {
-  width: 40px;
+  width: 44px;
 }
 
 .ipu-loader.is-md {
-  width: 96px;
+  width: 104px;
 }
 
 .ipu-loader.is-lg {

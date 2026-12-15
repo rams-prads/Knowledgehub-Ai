@@ -3,10 +3,11 @@ import { useEffect, useRef, useState } from "react";
 /**
  * The little 3D "IPU" that plays while the page waits.
  *
- * Rendered in Blender (see design/loader): three short animations, the gold dot
- * orbiting the word, the letters turning one after another, and the dot hopping
- * along the tops of the letters. Each one starts and ends on the same resting
- * pose, so they play back to back and loop without a seam.
+ * Rendered in Blender (see design/loader): three short animations. Bounce: the
+ * dot hops off the I, bounces on the P and is flung home by the U. Rally: the
+ * letters jump to head the dot to each other. Swirl: the dot swoops around the
+ * word while the letters turn to watch. Each one starts and ends on the same
+ * resting pose, so they play back to back and loop without a seam.
  *
  * The clip is a small video drawn on the page colour. A blend mode lets the
  * page show through, so it sits on any surface without a box around it.
@@ -16,7 +17,7 @@ type Size = "xs" | "sm" | "md" | "lg";
 type Theme = "light" | "dark";
 
 /** Where each of the three animations starts in the clip, in seconds. */
-export const LOADER_SEGMENTS = [0, 3.75, 7.0] as const;
+export const LOADER_SEGMENTS = [0, 4.334, 7.815] as const;
 
 const BASE = "/loader/ipu";
 

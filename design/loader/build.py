@@ -1,615 +1,749 @@
-"""KnowledgeHub "IPU" loader: three small 3D animations that flow into each other.
+"""KnowledgeHub IPU loader v2: three playful, physically-timed animations.
 
-Run with the bpy venv:
-  python build.py --theme light --out out/light --fps 30 --res 180x120 [--frames a:b] [--samples 48]
+  Bounce : the dot hops off the I, bounces on the P like a trampoline, lands in the U's
+           cradle, and the U flings it back home in a big arc.
+  Rally  : the letters jump to head the dot to each other, like a volleyball rally.
+  Swirl  : the dot swoops around the word in 3D; the letters turn to watch it.
 
-Every animation starts and ends at the same rest pose (letters upright, gold dot
-resting above the I), with zero velocity at both ends, so the three play back to
-back and loop forever without a seam.
+All motion uses gravity arcs, velocity-matched contacts and damped springs, so nothing
+moves in straight lines or at constant speed. Every animation starts and ends at rest.
 """
-import argparse
-import math
+import argparse, math, sys
 import os
-import sys
-
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
 import bpy
-from mathutils import Vector, Euler, Quaternion
+from mathutils import Vector, Matrix, Quaternion
+from mathutils.bvhtree import BVHTree
+import scene as S
 
-# ---------------------------------------------------------------- arguments
-argv = sys.argv[1:]
 ap = argparse.ArgumentParser()
 ap.add_argument("--theme", default="light")
-ap.add_argument("--out", default="out/light")
+ap.add_argument("--ball", default="")
+ap.add_argument("--out", default="out/test")
 ap.add_argument("--fps", type=int, default=30)
-ap.add_argument("--res", default="180x120")
+ap.add_argument("--res", default="300x200")
+ap.add_argument("--samples", type=int, default=40)
 ap.add_argument("--frames", default="")
-ap.add_argument("--samples", type=int, default=48)
-ap.add_argument("--still", default="")  # comma list of seconds to render as stills
+ap.add_argument("--check", action="store_true")
 ap.add_argument("--blend", default="")
-args = ap.parse_args(argv)
+ap.add_argument("--dump", default="")
+a = ap.parse_args(sys.argv[1:])
+FPS = a.fps
+DARK = a.theme == "dark"
 
-FPS = args.fps
-RW, RH = (int(v) for v in args.res.split("x"))
+# ------------------------------------------------------------------ scene
+bpy.ops.wm.read_factory_settings(use_empty=True)
+sc = bpy.context.scene
+S.setup_render(sc, tuple(int(v) for v in a.res.split("x")), FPS, a.samples, blur=True)
+sc.render.use_persistent_data = True
+S.world(sc, 0.30 if DARK else 0.42)
+LET_COL = "#7d97d6" if DARK else "#1b2f5e"
+BALL_COL = a.ball or "#ff5a4f"
+M_LET = S.principled("let", LET_COL, 0.46, coat=0.22, coat_rough=0.12)
+M_BALL = S.principled("ball", BALL_COL, 0.2, coat=1.0, coat_rough=0.03)
+LET, INFO = S.build_word(os.path.join(HERE, "GSF-560-R.ttf"), M_LET, depth=0.13, bevel=0.035, tracking=0.2)
+for o in LET.values():
+    o.rotation_mode = "XYZ"
+CX = {k: LET[k].location.x for k in LET}
+bI = S.bounds(LET["I"])
+R = round((bI[1] - bI[0]) * 0.6, 4)
+GAP = 0.15
+TOP = 1.0
+HOVER = Vector((CX["I"], 0.0, TOP + GAP + R))
 
-# ---------------------------------------------------------------- geometry constants
-R = 0.11          # tube radius of the letter strokes
-RD = 0.125        # radius of the gold dot
-TOP = 1.0         # cap height
-GAP = 0.2         # visual gap between letters
-DOT_Z = TOP + 0.13 + RD
+bm = S.ball(R, M_BALL)
+BALL = bpy.data.objects.new("ball", None)
+sc.collection.objects.link(BALL)
+BALL.rotation_mode = "QUATERNION"
+bm.parent = BALL
+S.floor_catcher()
+S.area("key", (-2.6, -3.2, 3.6), (0, 0, 0.7), 2.6, 250 if DARK else 260, (1, .98, .95))
+S.area("fill", (3.2, -2.6, 1.4), (0, 0, .7), 3.5, 60, (.92, .95, 1))
+S.area("rim", (1.2, 3.4, 2.8), (0, 0, .8), 2.0, 240 if DARK else 200)
+S.area("top", (-0.4, -0.9, 4.8), (0, 0, .7), 3.0, 160, shadow=True)
+CAM = S.camera(sc, 50, (0, -5.6, 1.55), (0, 0, 1.0))
 
-# letter stem positions (before centring)
-xI = 0.0
-xP = R + GAP + R
-P_L = 0.13        # straight run of the P bowl before it curves
-P_BOT = 0.44      # where the P bowl closes on the stem (centreline)
-P_RB = (TOP - R - P_BOT) / 2
-P_RIGHT = xP + P_L + P_RB
-xU = P_RIGHT + R + GAP + R
-U_R = 0.2
-U_RIGHT = xU + 2 * U_R
-WORD_L = xI - R
-WORD_R = U_RIGHT + R
-SHIFT = -(WORD_L + WORD_R) / 2
-
-# letter pivots (baseline, horizontal centre of each letter)
-CX = {
-    "I": xI + SHIFT,
-    "P": (xP - R + P_RIGHT + R) / 2 + SHIFT,
-    "U": xU + U_R + SHIFT,
-}
-DOT_REST = Vector((CX["I"], 0.0, DOT_Z))
+# geometry probes on the rest pose
+bpy.context.view_layer.update()
+BVH = {}
+for k, o in LET.items():
+    me = o.data
+    BVH[k] = BVHTree.FromPolygons([v.co.copy() for v in me.vertices], [list(p.vertices) for p in me.polygons])
 
 
-# ---------------------------------------------------------------- easing helpers
+def rest_z(k, x, y=0.0, r=R):
+    """Lowest z for a ball centre over world x where it just touches letter k (rest pose)."""
+    lo, hi = 0.2, 3.0
+    for _ in range(40):
+        mid = (lo + hi) / 2
+        p = Vector((x - CX[k], y, mid))
+        hit = BVH[k].find_nearest(p)
+        d = (hit[0] - p).length if hit[0] else 9
+        inside = BVH[k].ray_cast(p, Vector((0, 0, -1)))
+        if d < r:
+            lo = mid
+        else:
+            hi = mid
+    return hi
+
+
+xP_land = CX["P"] - INFO["w"]["P"] * 0.12
+zP_land = rest_z("P", xP_land)
+xU = CX["U"]
+zU_land = rest_z("U", xU)
+TOPS = {"I": TOP, "P": zP_land - R, "U": zU_land - R}
+print("GEOM R", R, "CX", CX, "P land", xP_land, zP_land, "U cradle", zU_land, "total", INFO["total"])
+
+# ------------------------------------------------------------------ maths helpers
+G = 9.0
+
+
 def clamp(v, a=0.0, b=1.0):
     return a if v < a else b if v > b else v
 
 
-def seg(t, a, b):
-    """Map t in [a, b] to [0, 1]."""
-    return clamp((t - a) / (b - a)) if b > a else (1.0 if t >= b else 0.0)
-
-
 def smooth(u):
+    u = clamp(u)
     return u * u * (3 - 2 * u)
 
 
 def smoother(u):
+    u = clamp(u)
     return u * u * u * (u * (u * 6 - 15) + 10)
 
 
-def ease_io_cubic(u):
-    return 4 * u ** 3 if u < 0.5 else 1 - (-2 * u + 2) ** 3 / 2
+class Seg:
+    def __init__(s, t0, t1):
+        s.t0, s.t1 = t0, t1
 
 
-def ease_io_sine(u):
-    return -(math.cos(math.pi * u) - 1) / 2
+class Hermite(Seg):
+    """Cubic Hermite in time for position, with given end velocities."""
+    def __init__(s, t0, dur, p0, v0, p1, v1, mode="contact", letter=None, share=0.3):
+        super().__init__(t0, t0 + dur)
+        s.p0, s.v0, s.p1, s.v1, s.T = Vector(p0), Vector(v0), Vector(p1), Vector(v1), dur
+        s.mode, s.letter, s.share = mode, letter, share
+
+    def at(s, t):
+        u = clamp((t - s.t0) / s.T)
+        h00 = 2 * u ** 3 - 3 * u ** 2 + 1
+        h10 = u ** 3 - 2 * u ** 2 + u
+        h01 = -2 * u ** 3 + 3 * u ** 2
+        h11 = u ** 3 - u ** 2
+        p = s.p0 * h00 + s.v0 * (h10 * s.T) + s.p1 * h01 + s.v1 * (h11 * s.T)
+        d00 = (6 * u ** 2 - 6 * u) / s.T
+        d10 = 3 * u ** 2 - 4 * u + 1
+        d01 = (-6 * u ** 2 + 6 * u) / s.T
+        d11 = 3 * u ** 2 - 2 * u
+        v = s.p0 * d00 + s.v0 * d10 + s.p1 * d01 + s.v1 * d11
+        return p, v
 
 
-def lerp(a, b, u):
-    return a + (b - a) * u
+class Ballistic(Seg):
+    """Gravity arc from p0 to p1 that peaks at absolute height apex."""
+    def __init__(s, t0, p0, p1, apex):
+        p0, p1 = Vector(p0), Vector(p1)
+        apex = max(apex, p0.z + 1e-3, p1.z + 1e-3)
+        vz = math.sqrt(2 * G * (apex - p0.z))
+        T = vz / G + math.sqrt(2 * (apex - p1.z) / G)
+        super().__init__(t0, t0 + T)
+        s.p0, s.T = p0, T
+        s.v0 = Vector(((p1.x - p0.x) / T, (p1.y - p0.y) / T, vz))
+        s.mode = "fly"
+
+    def at(s, t):
+        tt = t - s.t0
+        p = s.p0 + s.v0 * tt + Vector((0, 0, -0.5 * G * tt * tt))
+        v = s.v0 + Vector((0, 0, -G * tt))
+        return p, v
+
+    def v1(s):
+        return s.at(s.t1)[1]
 
 
-def vlerp(a, b, u):
-    return a + (b - a) * u
+class Settle(Seg):
+    """Arrive at a hover point with velocity v and settle on a soft spring."""
+    def __init__(s, t0, dur, p, v, f=2.1, zeta=0.42):
+        super().__init__(t0, t0 + dur)
+        s.p, s.v, s.T = Vector(p), Vector(v), dur
+        s.w = 2 * math.pi * f
+        s.z = zeta
+        s.wd = s.w * math.sqrt(1 - zeta * zeta)
+        s.mode = "hover"
+
+    def at(s, t):
+        tt = t - s.t0
+        e = math.exp(-s.z * s.w * tt)
+        k = e * math.sin(s.wd * tt) / s.wd
+        dk = e * (s.wd * math.cos(s.wd * tt) - s.z * s.w * math.sin(s.wd * tt)) / s.wd
+        win = 1 - smoother((tt - 0.55 * s.T) / (0.45 * s.T))
+        dwin = 0.0
+        return s.p + s.v * (k * win), s.v * (dk * win)
 
 
-def bump(u):
-    """0 -> 1 -> 0 with zero slope at both ends."""
-    return math.sin(math.pi * clamp(u)) ** 2
+class Spline(Seg):
+    """Smooth 3D path (centripetal Catmull-Rom) travelled with gravity-like speed."""
+    def __init__(s, t0, pts, v_top=1.6, gfac=0.55):
+        s.pts = [Vector(p) for p in pts]
+        P = [s.pts[0] * 2 - s.pts[1]] + s.pts + [s.pts[-1] * 2 - s.pts[-2]]
+        samples = []
+        for i in range(1, len(P) - 2):
+            p0, p1, p2, p3 = P[i - 1], P[i], P[i + 1], P[i + 2]
+            for j in range(200):
+                samples.append(s._cr(p0, p1, p2, p3, j / 200))
+        samples.append(s.pts[-1].copy())
+        zmax = max(q.z for q in samples)
+        times = [0.0]
+        for q0, q1 in zip(samples, samples[1:]):
+            zm = (q0.z + q1.z) / 2
+            v = math.sqrt(v_top ** 2 + 2 * G * gfac * (zmax - zm))
+            times.append(times[-1] + (q1 - q0).length / v)
+        s.samples, s.times = samples, times
+        super().__init__(t0, t0 + times[-1])
+        s.mode = "fly"
+
+    @staticmethod
+    def _cr(p0, p1, p2, p3, u, alpha=0.5):
+        def tj(ti, a, b):
+            return ti + max((b - a).length, 1e-6) ** alpha
+        t0 = 0
+        t1 = tj(t0, p0, p1)
+        t2 = tj(t1, p1, p2)
+        t3 = tj(t2, p2, p3)
+        t = t1 + (t2 - t1) * u
+        A1 = p0 * ((t1 - t) / (t1 - t0)) + p1 * ((t - t0) / (t1 - t0))
+        A2 = p1 * ((t2 - t) / (t2 - t1)) + p2 * ((t - t1) / (t2 - t1))
+        A3 = p2 * ((t3 - t) / (t3 - t2)) + p3 * ((t - t2) / (t3 - t2))
+        B1 = A1 * ((t2 - t) / (t2 - t0)) + A2 * ((t - t0) / (t2 - t0))
+        B2 = A2 * ((t3 - t) / (t3 - t1)) + A3 * ((t - t1) / (t3 - t1))
+        return B1 * ((t2 - t) / (t2 - t1)) + B2 * ((t - t1) / (t2 - t1))
+
+    def at(s, t):
+        tt = clamp(t - s.t0, 0, s.times[-1])
+        import bisect
+        i = min(max(bisect.bisect_right(s.times, tt) - 1, 0), len(s.times) - 2)
+        u = (tt - s.times[i]) / max(s.times[i + 1] - s.times[i], 1e-9)
+        p = s.samples[i].lerp(s.samples[i + 1], u)
+        v = (s.samples[i + 1] - s.samples[i]) / max(s.times[i + 1] - s.times[i], 1e-9)
+        return p, v
+
+    def v_start(s):
+        return s.at(s.t0 + 1e-4)[1]
+
+    def v_end(s):
+        return s.at(s.t1 - 1e-4)[1]
 
 
-def damped(u, freq=2.0, decay=5.0):
-    """A little spring: starts at 0 (with a kick), settles at 0."""
-    u = clamp(u)
-    return math.sin(math.pi * 2 * freq * u) * math.exp(-decay * u) * (1 - u) ** 0.5
+class Hold(Seg):
+    def __init__(s, t0, t1, p):
+        super().__init__(t0, t1)
+        s.p = Vector(p)
+        s.mode = "hover"
+
+    def at(s, t):
+        return s.p.copy(), Vector()
 
 
-def arc(p0, p1, height, u):
-    """Ballistic-looking hop from p0 to p1, peak `height` above the higher end."""
-    p = vlerp(p0, p1, u)
-    top = max(p0.z, p1.z) + height
-    # parabola through both ends with given apex
-    a0 = top - p0.z
-    a1 = top - p1.z
-    # solve for apex position so shape is smooth
-    s = math.sqrt(a0) / (math.sqrt(a0) + math.sqrt(a1)) if (a0 + a1) > 0 else 0.5
-    if u <= s:
-        k = u / s if s > 0 else 1
-        z = p0.z + a0 * (1 - (1 - k) ** 2)
-    else:
-        k = (u - s) / (1 - s) if s < 1 else 1
-        z = top - a1 * k * k
-    p.z = z
-    return p
+def contact_dip_end(p0, v_in, v_out, Tc):
+    """Contact keeps moving horizontally with the average horizontal speed."""
+    d = (v_in + v_out) * 0.5 * Tc
+    return Vector((p0.x + d.x, p0.y + d.y, p0.z))
 
 
-# ---------------------------------------------------------------- pose model
-class Pose:
-    def __init__(self):
-        self.letters = {k: dict(loc=Vector((0, 0, 0)), rot=Vector((0, 0, 0)), scl=Vector((1, 1, 1))) for k in CX}
-        self.dot = Vector(DOT_REST)
-        self.dot_squash = 1.0          # <1 squashes vertically when resting/landing
-        self.dot_stretch = 1.0         # >1 stretches along velocity in flight
-        self.dot_vel = Vector((0, 0, 1))
+# ------------------------------------------------------------------ letter channels
+class Channel:
+    """A damped spring per letter channel, with couplings, targets and kicks."""
+    def __init__(s, f, zeta, rest=0.0):
+        s.w = 2 * math.pi * f
+        s.zeta = zeta
+        s.rest = rest
+        s.couple = []     # (t0, t1, fn(t) -> value)
+        s.kicks = []      # (t, dv)
+        s.target = None   # fn(t) -> target value
+        s.vel_keep = 0.6  # share of coupled velocity kept when released
 
-
-# Timeline (seconds)
-A_LEN = 3.2   # orbit
-B_LEN = 2.7   # turn
-C_LEN = 3.6   # hop
-HOLD = 0.55
-T_A = 0.0
-T_B = T_A + A_LEN + HOLD
-T_C = T_B + B_LEN + HOLD
-TOTAL = T_C + C_LEN + HOLD
-
-
-def dot_land_squash(t, t_land, amount=0.22, dur=0.32):
-    """Squash on impact (reached in ~40 ms, not in one jump), slight overshoot, settle."""
-    u = (t - t_land) / dur
-    if u < 0 or u > 1:
-        return 1.0
-    rise = 1 - math.exp(-u / 0.12)
-    return 1.0 - amount * rise * math.exp(-4.0 * u) * math.cos(math.pi * 2.2 * u) * (1 - u)
-
-
-def dot_launch_squash(t, t_launch, amount=0.16, dur=0.22):
-    """Crouch before a jump: ramps down then snaps back exactly at launch."""
-    u = (t - (t_launch - dur)) / dur
-    if u < 0 or u > 1:
-        return 1.0
-    return 1.0 - amount * math.sin(math.pi * u) ** 1.0 * (1 - 0.0)
-
-
-# ---- Animation A: the dot orbits the word, the letters turn to watch it
-def anim_orbit(t, p):
-    L = A_LEN
-    launch = 0.28
-    land = L - 0.42
-    # orbit parameter: theta from pi (left) through the front, round the back, to pi again
-    ax, ay, zc, tilt = 1.18, 0.62, 0.7, 0.34
-    u = seg(t, launch, land)
-    th = math.pi + 2 * math.pi * ease_io_sine(u)
-
-    def ring(theta):
-        return Vector((ax * math.cos(theta), ay * math.sin(theta), zc + tilt * math.sin(theta)))
-
-    # blend from the rest spot into the ring and back out again
-    w_in = smoother(seg(t, launch, launch + 0.55))
-    w_out = smoother(seg(t, land - 0.55, land))
-    w = w_in * (1 - w_out)
-    pos = vlerp(DOT_REST, ring(th), w)
-    # a little lift at take-off and touch-down so it never scrapes the I
-    pos.z += 0.16 * bump(seg(t, launch, launch + 0.55)) + 0.16 * bump(seg(t, land - 0.55, land))
-    p.dot = pos
-    p.dot_squash = dot_launch_squash(t, launch) * dot_land_squash(t, land)
-    # letters follow the dot with their faces (yaw) and lean a touch when it passes in front
-    for k, cx in CX.items():
-        dx = pos.x - cx
-        yaw = 0.42 * w * math.tanh(1.6 * dx)
-        lean = -0.10 * w * clamp(-pos.y / ay, 0, 1) * math.exp(-(dx * 2.2) ** 2)
-        p.letters[k]["rot"] = Vector((lean, 0, yaw))
-    # the I gives a small spring when the dot pushes off and when it comes home
-    sI = 1 + 0.05 * damped(seg(t, launch - 0.02, launch + 0.5), 1.4, 4) - 0.06 * damped(seg(t, land, land + 0.45), 1.3, 4)
-    p.letters["I"]["scl"] = Vector((1 / math.sqrt(sI), 1 / math.sqrt(sI), sI))
-
-
-# ---- Animation B: the letters turn one after another, the dot hops clear of the I
-def anim_turn(t, p):
-    spin = 1.15
-    offs = {"I": 0.18, "P": 0.42, "U": 0.66}
-    for k, o in offs.items():
-        u = seg(t, o, o + spin)
-        e = ease_io_cubic(u)
-        rise = 0.09 * bump(u)
-        p.letters[k]["rot"] = Vector((0, 0, 2 * math.pi * e))
-        p.letters[k]["loc"] = Vector((0, 0, rise))
-    # dot: crouch, hop high while the I turns under it, land back on the I
-    launch, land = 0.26, 0.26 + 1.08
-    if launch <= t <= land:
-        u = seg(t, launch, land)
-        p.dot = arc(DOT_REST, DOT_REST, 0.27, u)
-        p.dot.z += 0.09 * bump(u)  # rides on the I's rise
-    p.dot_squash = dot_launch_squash(t, launch) * dot_land_squash(t, land)
-    # after the U finishes, a tiny settle wave runs back across
-    for i, k in enumerate(("U", "P", "I")):
-        u = seg(t, 1.95 + 0.08 * i, 2.55 + 0.08 * i)
-        s = 1 - 0.035 * damped(u, 1.0, 3)
-        p.letters[k]["scl"] = Vector((1 / math.sqrt(s), 1 / math.sqrt(s), s))
-
-
-# ---- Animation C: the dot hops along the tops of the letters and swings home behind them
-HOP_PADS = None
-
-
-def anim_hop(t, p):
-    topP = Vector((CX["P"] - 0.03, 0, TOP + RD))
-    topUl = Vector((xU + SHIFT, 0, TOP + RD))
-    topUr = Vector((U_RIGHT + SHIFT, 0, TOP + RD))
-    # (leave, arrive, from, to, height)
-    hops = [
-        (0.26, 0.64, DOT_REST, topP, 0.30, "P"),
-        (0.74, 1.12, topP, topUl, 0.22, "Ul"),
-        (1.22, 1.56, topUl, topUr, 0.17, "Ur"),
-    ]
-    home0, home1 = 1.70, C_LEN - 0.42
-
-    # letters dip like keys when the dot lands on them
-    def press(tk, amp, dur=0.46):
-        return amp * damped(seg(t, tk, tk + dur), 1.1, 3.6)
-
-    def sP_at(x):
-        return 1 - 0.08 * damped(seg(x, 0.64, 0.64 + 0.46), 1.1, 3.6)
-
-    def sU_at(x):
-        return 1 - 0.03 * damped(seg(x, 1.12, 1.58), 1.1, 3.6) - 0.045 * damped(seg(x, 1.56, 2.02), 1.1, 3.6)
-
-    def rock_at(x):
-        return 0.11 * damped(seg(x, 1.12, 1.66), 1.0, 3.2) - 0.13 * damped(seg(x, 1.56, 2.25), 1.0, 3.2)
-
-    def u_top(px, x):
-        """Where the top of a U arm at world x=px sits at time x (dip and rock applied)."""
-        th = -rock_at(x)
-        lx, lz = px - CX["U"], TOP * sU_at(x)
-        return Vector((CX["U"] + lx * math.cos(th) + lz * math.sin(th), 0, -lx * math.sin(th) + lz * math.cos(th) + RD))
-
-    sP = sP_at(t)
-    sU = sU_at(t)
-    sI = 1 + 0.045 * damped(seg(t, 0.24, 0.66), 1.4, 4) - 0.06 * damped(seg(t, home1, home1 + 0.5), 1.3, 4)
-
-    pos = Vector(DOT_REST)
-    for i, (t0, t1, a, b, h, name) in enumerate(hops):
-        if t0 <= t <= t1:
-            a = Vector(a)
-            if i == 1:
-                a.z = TOP * sP_at(t0) + RD
-            elif i == 2:
-                a = u_top(a.x, t0)
-            pos = arc(a, b, h, seg(t, t0, t1))
-        nxt = hops[i + 1][0] if i + 1 < len(hops) else home0
-        if t1 < t < nxt:  # standing on the pad, riding its dip
-            pos = Vector(b)
-            if name == "P":
-                pos.z = TOP * sP + RD
+    def simulate(s, t0, t1, dt=1 / 1200):
+        n = int(math.ceil((t1 - t0) / dt)) + 2
+        xs, x, v = [], s.rest, 0.0
+        kicks = sorted(s.kicks)
+        ki = 0
+        prev_c = None
+        for i in range(n):
+            t = t0 + i * dt
+            c = None
+            for (ca, cb, fn) in s.couple:
+                if ca <= t <= cb:
+                    c = fn(t)
+                    break
+            if c is not None:
+                if prev_c is not None:
+                    v = (c - prev_c) / dt
+                x = c
+                prev_c = c
             else:
-                pos = u_top(b.x, t)
-    if home0 <= t <= home1:
-        u = ease_io_sine(seg(t, home0, home1))
-        ang = math.pi * u
-        topUr = u_top(topUr.x, home0)
-        mid = (topUr + DOT_REST) / 2
-        half = (DOT_REST - topUr) / 2
-        pos = mid - half * math.cos(ang)
-        pos.y += 0.95 * math.sin(ang)
-        pos.z += 0.30 * math.sin(ang)
-    p.dot = pos
+                if prev_c is not None:
+                    v *= s.vel_keep
+                    prev_c = None
+                while ki < len(kicks) and kicks[ki][0] <= t:
+                    v += kicks[ki][1]
+                    ki += 1
+                tgt = s.rest + (s.target(t) if s.target else 0.0)
+                acc = -s.w * s.w * (x - tgt) - 2 * s.zeta * s.w * v
+                v += acc * dt
+                x += v * dt
+            xs.append(x)
+        s.t0s, s.dt, s.xs = t0, dt, xs
 
-    sq = dot_launch_squash(t, hops[0][0], 0.16, 0.24)
-    for t0, t1, *_ in hops:
-        sq *= dot_land_squash(t, t1, 0.20, 0.24)
-    for t0, t1, *_ in hops[1:]:
-        sq *= dot_launch_squash(t, t0, 0.10, 0.09)
-    sq *= dot_launch_squash(t, home0, 0.12, 0.12)
-    sq *= dot_land_squash(t, home1, 0.24, 0.36)
-    p.dot_squash = sq
-
-    p.letters["P"]["scl"] = Vector((1 / math.sqrt(sP), 1 / math.sqrt(sP), sP))
-    p.letters["U"]["rot"] = Vector((0, -rock_at(t), 0))
-    p.letters["U"]["scl"] = Vector((1 / math.sqrt(sU), 1 / math.sqrt(sU), sU))
-    p.letters["I"]["scl"] = Vector((1 / math.sqrt(sI), 1 / math.sqrt(sI), sI))
-    # letters glance round at the dot while it swings behind them
-    if home0 <= t <= home1 + 0.3:
-        w = bump(seg(t, home0, home1 + 0.3))
-        for k, cx in CX.items():
-            dx = pos.x - cx
-            p.letters[k]["rot"].z += -0.28 * w * math.tanh(2 * dx)
+    def at(s, t):
+        i = (t - s.t0s) / s.dt
+        i0 = int(math.floor(i))
+        if i0 < 0:
+            return s.xs[0]
+        if i0 >= len(s.xs) - 1:
+            return s.xs[-1]
+        f = i - i0
+        return s.xs[i0] * (1 - f) + s.xs[i0 + 1] * f
 
 
-def idle(t, p):
-    """Very slow float of the whole word; period divides the loop exactly."""
-    pass
+def new_letters():
+    L = {}
+    for k in LET:
+        L[k] = {
+            "sz": Channel(3.1, 0.16, 1.0),   # vertical squash/stretch (jelly)
+            "tilt": Channel(2.4, 0.2),        # rotation about y (side wobble)
+            "yaw": Channel(1.7, 0.55),        # rotation about z (turning to watch)
+            "lean": Channel(2.0, 0.35),       # rotation about x (nod)
+            "lz": Channel(1.0, 1.0),          # lift (jumps, coupled only)
+        }
+    return L
+
+
+# ------------------------------------------------------------------ animations
+class Anim:
+    def __init__(s, name, t0):
+        s.name, s.t0 = name, t0
+        s.segs = []
+        s.L = new_letters()
+        s.tie_I = True   # hover follows the I's top
+
+    def ball_at(s, t):
+        for g in s.segs:
+            if g.t0 <= t <= g.t1:
+                return g
+        return s.segs[-1] if t > s.segs[-1].t1 else s.segs[0]
+
+    def finish(s, t_end):
+        s.t1 = t_end
+        for k in s.L:
+            for ch in s.L[k].values():
+                ch.simulate(s.t0, t_end + 0.01)
+
+
+def launch(t0, p0, v_out, dur):
+    """Anticipation: the dot dips, then springs away with v_out (cubic Hermite from rest)."""
+    p1 = Vector(p0) + Vector((v_out.x * dur / 3, v_out.y * dur / 3, 0))
+    return Hermite(t0, dur, p0, Vector(), p1, v_out, mode="launch")
+
+
+def add_contact(A, t, p_in, v_in, v_out, Tc, letter, share=0.3):
+    p_out = contact_dip_end(p_in, v_in, v_out, Tc)
+    seg = Hermite(t, Tc, p_in, v_in, p_out, v_out, mode="contact", letter=letter, share=share)
+    A.segs.append(seg)
+    top0 = TOPS[letter]
+
+    def coupled(tt, seg=seg, top0=top0):
+        p, _ = seg.at(tt)
+        rest_c = seg.p0.z + (seg.p1.z - seg.p0.z) * clamp((tt - seg.t0) / seg.T)
+        d = max(0.0, rest_c - p.z)
+        return 1.0 - d * (1 - seg.share) / top0
+    A.L[letter]["sz"].couple.append((seg.t0, seg.t1, coupled))
+    # sideways wobble from the horizontal push
+    A.L[letter]["tilt"].kicks.append((seg.t1, (v_in.x + v_out.x) * 0.25))
+    return seg, p_out
+
+
+def add_chain(A, letter, t, p_start, v_start, chain, share=0.3):
+    """Ball stays in contact with a letter through several Hermite pieces; the letter
+    squashes exactly as much as the ball sinks. Returns the last piece."""
+    top0 = TOPS[letter]
+    ref = p_start.z
+    p, v = Vector(p_start), Vector(v_start)
+    seg = None
+    for (p1, v1, dur) in chain:
+        seg = Hermite(t, dur, p, v, p1, v1, mode="contact", letter=letter, share=share)
+        seg.ref = ref
+        A.segs.append(seg)
+
+        def coupled(tt, seg=seg):
+            q, _ = seg.at(tt)
+            d = max(0.0, seg.ref - q.z)
+            return 1.0 - d * (1 - seg.share) / top0
+        A.L[letter]["sz"].couple.append((seg.t0, seg.t1, coupled))
+        t, p, v = seg.t1, Vector(p1), Vector(v1)
+    return seg
+
+
+def tie_hover_letter(A, letter, seg_launch):
+    """While the dot loads up for a launch, the letter under it compresses in sympathy."""
+    def coupled(tt, seg=seg_launch):
+        p, _ = seg.at(tt)
+        d = max(0.0, seg.p0.z - p.z)
+        return 1.0 - d * 0.55 / TOPS[letter]
+    A.L[letter]["sz"].couple.append((seg_launch.t0, seg_launch.t1, coupled))
+
+
+# ---- A: Bounce ------------------------------------------------------------
+def anim_bounce(t0):
+    A = Anim("Bounce", t0)
+    pP = Vector((xP_land, 0, zP_land))
+    pU = Vector((xU, 0, zU_land))
+    Tc = 0.13
+    # arcs
+    arc1 = Ballistic(0, HOVER, pP, HOVER.z + 0.42)
+    seg_l = launch(t0, HOVER, arc1.v0, 0.30)
+    A.segs.append(seg_l)
+    tie_hover_letter(A, "I", seg_l)
+    A.L["I"]["sz"].vel_keep = 0.35
+    arc1 = Ballistic(seg_l.t1, seg_l.p1, pP, HOVER.z + 0.42)
+    A.segs.append(arc1)
+    # bounce on P towards U
+    pPo = contact_dip_end(pP, arc1.v1(), Vector((1.2, 0, 3.2)), Tc)
+    arc2 = Ballistic(0, pPo, pU, zU_land + 0.62)
+    c1, pPo = add_contact(A, arc1.t1, pP, arc1.v1(), arc2.v0, Tc, "P")
+    arc2 = Ballistic(c1.t1, pPo, pU, zU_land + 0.62)
+    A.segs.append(arc2)
+    # the U catches it, bounces it once in its cradle, winds up, and flings it home
+    home = Ballistic(0, pU, HOVER, HOVER.z + 0.62)
+    v_in = arc2.v1()
+    low1 = pU + Vector((0.03, 0, -0.10))
+    mid = pU + Vector((0.035, 0, 0.035))
+    low2 = pU + Vector((0.02, 0, -0.14))
+    chain = [
+        (low1, Vector((0.05, 0, 0)), 0.13),      # catch: sinks in
+        (mid, Vector((0, 0, 0)), 0.20),           # springs back up a little
+        (low2, Vector((0, 0, 0)), 0.30),          # slow squeeze (wind-up)
+        (pU, home.v0, 0.11),                      # fling
+    ]
+    c3 = add_chain(A, "U", arc2.t1, pU, v_in, chain, share=0.28)
+    A.L["U"]["tilt"].kicks.append((c3.t1, -0.9))
+    A.L["U"]["lean"].kicks.append((c3.t1, 0.6))
+    home = Ballistic(c3.t1, pU, HOVER, HOVER.z + 0.62)
+    A.segs.append(home)
+    st = Settle(home.t1, 0.78, HOVER, home.v1())
+    A.segs.append(st)
+    # the I catches: dips with the dot's arrival
+    A.L["I"]["sz"].kicks.append((home.t1, home.v1().z * 0.32))
+    A.L["P"]["lean"].kicks.append((c1.t1, -0.5))
+    A.finish(st.t1)
+    return A
+
+
+# ---- B: Rally -------------------------------------------------------------
+def letter_jump(A, k, t_apex, h, crouch=0.17, squat=0.16):
+    """Letter k crouches, jumps so its apex lands at t_apex, then lands and wobbles."""
+    vz = math.sqrt(2 * G * h)
+    t_up = vz / G
+    t_take = t_apex - t_up
+    t_crouch = t_take - crouch
+    t_land = t_apex + t_up
+    ch = A.L[k]
+
+    def lift(tt):
+        if tt < t_take or tt > t_land:
+            return 0.0
+        x = tt - t_take
+        return vz * x - 0.5 * G * x * x
+    ch["lz"].couple.append((t_crouch - 0.2, t_land + 0.0001, lift))
+
+    def crouch_fn(tt):
+        u = (tt - t_crouch) / crouch
+        return 1.0 - squat * math.sin(math.pi * 0.5 * clamp(u)) ** 2
+    ch["sz"].couple.append((t_crouch, t_take, crouch_fn))
+    ch["sz"].kicks.append((t_take + 1e-3, 2.6))     # takeoff stretch
+    ch["sz"].kicks.append((t_land, -vz * 0.55))     # landing squash
+    return t_take, t_land
+
+
+def anim_rally(t0):
+    A = Anim("Rally", t0)
+    hP, hU = 0.30, 0.30
+    Tc = 0.09
+    pP = Vector((CX["P"] - 0.05, 0, TOPS["P"] + hP + R))
+    pU = Vector((CX["U"], 0, TOPS["U"] + hU + R + 0.0))
+    pU.z = TOP + hU + R
+    arc1 = Ballistic(0, HOVER, pP, HOVER.z + 0.55)
+    seg_l = launch(t0, HOVER, arc1.v0, 0.30)
+    A.segs.append(seg_l)
+    tie_hover_letter(A, "I", seg_l)
+    A.L["I"]["sz"].vel_keep = 0.35
+    arc1 = Ballistic(seg_l.t1, seg_l.p1, pP, HOVER.z + 0.55)
+    A.segs.append(arc1)
+    letter_jump(A, "P", arc1.t1 + Tc * 0.5, hP)
+    arc2 = Ballistic(0, pP, pU, pU.z + 0.42)
+    c1, pPo = add_contact(A, arc1.t1, pP, arc1.v1(), arc2.v0, Tc, "P", share=0.45)
+    A.L["P"]["sz"].couple[-1] = (c1.t0, c1.t1, lambda tt: 1.0)   # P is in the air: no squash coupling
+    A.L["P"]["tilt"].kicks.append((c1.t1, 0.9))
+    arc2 = Ballistic(c1.t1, pPo, pU, pU.z + 0.42)
+    A.segs.append(arc2)
+    letter_jump(A, "U", arc2.t1 + Tc * 0.5, hU)
+    home = Ballistic(0, pU, HOVER, HOVER.z + 0.72)
+    c2, pUo = add_contact(A, arc2.t1, pU, arc2.v1(), home.v0, Tc, "U", share=0.45)
+    A.L["U"]["sz"].couple[-1] = (c2.t0, c2.t1, lambda tt: 1.0)
+    A.L["U"]["tilt"].kicks.append((c2.t1, -1.1))
+    home = Ballistic(c2.t1, pUo, HOVER, HOVER.z + 0.72)
+    A.segs.append(home)
+    # the I hops up to meet it and they land together
+    st = Settle(home.t1, 0.78, HOVER, home.v1())
+    A.segs.append(st)
+    A.L["I"]["sz"].kicks.append((home.t1, home.v1().z * 0.36))
+    A.L["I"]["tilt"].kicks.append((home.t1, home.v1().x * 0.25))
+    A.finish(st.t1)
+    return A
+
+
+# ---- C: Swirl -------------------------------------------------------------
+def anim_swirl(t0):
+    A = Anim("Swirl", t0)
+    xI, xP, xU2 = CX["I"], CX["P"], CX["U"]
+    pts = [
+        HOVER + Vector((0.16, -0.12, 0.40)),
+        Vector((xP - 0.05, -0.62, 1.55)),
+        Vector((xU2 + 0.36, -0.58, 0.8)),
+        Vector((xU2 + 0.62, 0.12, 1.02)),
+        Vector((xU2 - 0.05, 0.62, 1.22)),
+        Vector((xP - 0.2, 0.62, 1.30)),
+        Vector((xI - 0.45, 0.2, 1.58)),
+        Vector((xI - 0.22, -0.22, 1.72)),
+        HOVER + Vector((0.0, 0.0, 0.0)),
+    ]
+    sp = Spline(0, pts)
+    seg_l = Hermite(t0, 0.36, HOVER, Vector(), pts[0], sp.v_start(), mode="launch")
+    # replace launch with anticipation dip: start moving down first
+    A.segs.append(seg_l)
+    sp = Spline(seg_l.t1, pts)
+    A.segs.append(sp)
+    st = Settle(sp.t1, 0.8, HOVER, sp.v_end())
+    A.segs.append(st)
+    A.L["I"]["sz"].kicks.append((sp.t1, sp.v_end().z * 0.3))
+    t_on, t_off = seg_l.t1 - 0.1, sp.t1 - 0.25
+
+    def env(t):
+        return smooth((t - t_on) / 0.35) * (1 - smooth((t - t_off) / 0.4))
+    for k in LET:
+        def yaw_t(t, k=k):
+            p, _ = A.ball_at(t).at(t)
+            dx, dy = p.x - CX[k], p.y
+            return env(t) * clamp(math.atan2(dx, 1.4 - dy) * 0.55, -0.5, 0.5)
+
+        def lean_t(t, k=k):
+            p, _ = A.ball_at(t).at(t)
+            return env(t) * clamp(-(p.z - 1.0) * 0.18, -0.25, 0.25)
+        A.L[k]["yaw"].target = yaw_t
+        A.L[k]["lean"].target = lean_t
+    A.finish(st.t1)
+    return A
+
+
+# ------------------------------------------------------------------ timeline
+HOLD = 0.2
+ANIMS = []
+t = 0.0
+for fn in (anim_bounce, anim_rally, anim_swirl):
+    an = fn(t)
+    ANIMS.append(an)
+    t = an.t1 + HOLD
+TOTAL = t
+SEGMENTS = [round(an.t0, 3) for an in ANIMS]
+print("TIMELINE", [(an.name, round(an.t0, 3), round(an.t1, 3)) for an in ANIMS], "TOTAL", round(TOTAL, 3))
+
+
+def anim_at(t):
+    for an in ANIMS:
+        if an.t0 <= t <= an.t1:
+            return an
+    return None
 
 
 def pose_at(t):
-    t = t % TOTAL
-    p = Pose()
-    if T_A <= t < T_A + A_LEN:
-        anim_orbit(t - T_A, p)
-    elif T_B <= t < T_B + B_LEN:
-        anim_turn(t - T_B, p)
-    elif T_C <= t < T_C + C_LEN:
-        anim_hop(t - T_C, p)
-    if t >= T_B + B_LEN:
-        # the turn left every letter one full turn round; keep counting from there
-        for k in CX:
-            p.letters[k]["rot"].z += 2 * math.pi
-    # holds: a soft breath of the dot so the rest never looks frozen
-    for t0 in (T_A + A_LEN, T_B + B_LEN, T_C + C_LEN):
-        if t0 <= t < t0 + HOLD:
-            u = seg(t, t0, t0 + HOLD)
-            p.dot = Vector(DOT_REST) + Vector((0, 0, 0.035 * bump(u)))
-    return p
-
-
-# ---------------------------------------------------------------- scene
-def srgb(h):
-    h = h.lstrip("#")
-    c = [int(h[i:i + 2], 16) / 255 for i in (0, 2, 4)]
-    lin = [v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4 for v in c]
-    return (*lin, 1.0)
-
-
-THEMES = {
-    "light": dict(letter="#1b3266", letter_rough=0.34, coat=0.55, dot="#d4a23a", env=0.42, shadow=0.55, key=300, fill=70, rim=220, top=150),
-    "dark": dict(letter="#6286d4", letter_rough=0.30, coat=0.55, dot="#e2b04c", env=0.3, shadow=0.75, key=250, fill=70, rim=260, top=150),
-}
-TH = THEMES[args.theme]
-
-bpy.ops.wm.read_factory_settings(use_empty=True)
-scene = bpy.context.scene
-scene.render.engine = "CYCLES"
-scene.cycles.device = "CPU"
-scene.cycles.samples = args.samples
-scene.cycles.use_denoising = True
-scene.cycles.use_adaptive_sampling = True
-scene.render.film_transparent = True
-scene.render.resolution_x = RW
-scene.render.resolution_y = RH
-scene.render.resolution_percentage = 100
-scene.render.fps = FPS
-scene.render.use_motion_blur = True
-scene.render.motion_blur_shutter = 0.5
-scene.render.image_settings.file_format = "PNG"
-scene.render.image_settings.color_mode = "RGBA"
-scene.render.image_settings.color_depth = "8"
-scene.view_settings.view_transform = "Standard"
-scene.view_settings.look = "None"
-scene.cycles.max_bounces = 6
-scene.cycles.film_exposure = 1.0
-
-world = bpy.data.worlds.new("w")
-scene.world = world
-world.use_nodes = True
-wn = world.node_tree.nodes
-bg = wn.get("Background")
-# soft studio gradient for reflections: bright above, darker below
-tex = wn.new("ShaderNodeTexCoord")
-sep = wn.new("ShaderNodeSeparateXYZ")
-ramp = wn.new("ShaderNodeValToRGB")
-ramp.color_ramp.elements[0].position = 0.35
-ramp.color_ramp.elements[0].color = (0.18, 0.2, 0.24, 1)
-ramp.color_ramp.elements[1].position = 0.75
-ramp.color_ramp.elements[1].color = (1.0, 1.0, 1.0, 1)
-mapr = wn.new("ShaderNodeMapRange")
-mapr.inputs["From Min"].default_value = -1
-mapr.inputs["From Max"].default_value = 1
-world.node_tree.links.new(tex.outputs["Generated"], sep.inputs[0])
-tex2 = wn.new("ShaderNodeTexCoord")
-world.node_tree.links.new(tex2.outputs["Normal"], sep.inputs[0])
-world.node_tree.links.new(sep.outputs["Z"], mapr.inputs["Value"])
-world.node_tree.links.new(mapr.outputs["Result"], ramp.inputs["Fac"])
-world.node_tree.links.new(ramp.outputs["Color"], bg.inputs["Color"])
-bg.inputs["Strength"].default_value = TH["env"]
-
-
-def mat_letter():
-    m = bpy.data.materials.new("letter")
-    m.use_nodes = True
-    b = m.node_tree.nodes["Principled BSDF"]
-    b.inputs["Base Color"].default_value = srgb(TH["letter"])
-    b.inputs["Roughness"].default_value = TH["letter_rough"]
-    b.inputs["Coat Weight"].default_value = TH["coat"]
-    b.inputs["Coat Roughness"].default_value = 0.08
-    b.inputs["Specular IOR Level"].default_value = 0.5
-    return m
-
-
-def mat_dot():
-    m = bpy.data.materials.new("dot")
-    m.use_nodes = True
-    b = m.node_tree.nodes["Principled BSDF"]
-    b.inputs["Base Color"].default_value = srgb(TH["dot"])
-    b.inputs["Metallic"].default_value = 1.0
-    b.inputs["Roughness"].default_value = 0.22
-    b.inputs["Coat Weight"].default_value = 0.3
-    return m
-
-
-M_LET = mat_letter()
-M_DOT = mat_dot()
-
-
-def path_points(spec, step=0.02):
-    """spec: list of ('L', (x,z)) points or ('A', (cx,cz), r, a0, a1) arcs; returns sampled (x,z)."""
-    pts = []
-    for s in spec:
-        if s[0] == "L":
-            if pts:
-                x0, z0 = pts[-1]
-                x1, z1 = s[1]
-                n = max(1, int(math.hypot(x1 - x0, z1 - z0) / step))
-                for i in range(1, n + 1):
-                    pts.append((lerp(x0, x1, i / n), lerp(z0, z1, i / n)))
-            else:
-                pts.append(s[1])
+    an = anim_at(t)
+    letters = {}
+    for k in LET:
+        if an is None:
+            letters[k] = dict(sz=1.0, tilt=0.0, yaw=0.0, lean=0.0, lz=0.0)
         else:
-            _, (cx, cz), r, a0, a1 = s
-            n = max(4, int(abs(a1 - a0) * r / step))
-            for i in range(0, n + 1):
-                a = lerp(a0, a1, i / n)
-                pts.append((cx + r * math.cos(a), cz + r * math.sin(a)))
-    # dedupe near points
-    out = [pts[0]]
-    for q in pts[1:]:
-        if math.hypot(q[0] - out[-1][0], q[1] - out[-1][1]) > 1e-4:
-            out.append(q)
-    return out
+            win = 1 - smoother((t - (an.t1 - 0.22)) / 0.22)
+            c = an.L[k]
+            letters[k] = dict(
+                sz=1.0 + (c["sz"].at(t) - 1.0) * win,
+                tilt=c["tilt"].at(t) * win, yaw=c["yaw"].at(t) * win,
+                lean=c["lean"].at(t) * win, lz=c["lz"].at(t) * win)
+    if an is None:
+        return letters, HOVER.copy(), Vector((0, 0, 1)), 1.0, "hover"
+    g = an.ball_at(t)
+    p, v = g.at(t)
+    mode = g.mode
+    # deformation
+    if mode == "contact":
+        rest_c = getattr(g, "ref", g.p0.z + (g.p1.z - g.p0.z) * clamp((t - g.t0) / g.T))
+        d = max(0.0, rest_c - p.z)
+        fac = max(0.76, 1.0 - g.share * d / R)
+        dirv = Vector((0, 0, 1))
+        p = p + Vector((0, 0, -(1 - fac) * R * 0.0))
+    else:
+        sp = v.length
+        # fade stretch near contacts
+        near = 1.0
+        for h in an.segs:
+            if getattr(h, "mode", "") == "contact":
+                dt = min(abs(t - h.t0), abs(t - h.t1))
+                if h.t0 <= t <= h.t1:
+                    dt = 0
+                near = min(near, smooth(dt / 0.07))
+        fac = 1.0 + min(0.16, 0.028 * sp) * near
+        dirv = v.normalized() if sp > 1e-4 else Vector((0, 0, 1))
+        if mode == "hover":
+            # soft squash when the spring compresses below the hover point
+            d = HOVER.z - p.z
+            if d > 0:
+                fac = 1.0 - min(0.18, d * 0.9)
+                dirv = Vector((0, 0, 1))
+    # hover rides with the I's top
+    if mode in ("hover", "launch"):
+        p = p + Vector((0, 0, (letters["I"]["sz"] - 1.0) * TOP + letters["I"]["lz"]))
+    return letters, p, dirv, fac, mode
 
 
-def make_tube(name, pts, ends, pivot_x, parent):
-    cu = bpy.data.curves.new(name, "CURVE")
-    cu.dimensions = "3D"
-    cu.bevel_depth = R
-    cu.bevel_resolution = 10
-    cu.use_fill_caps = False
-    sp = cu.splines.new("POLY")
-    sp.points.add(len(pts) - 1)
-    for i, (x, z) in enumerate(pts):
-        sp.points[i].co = (x + SHIFT - pivot_x, 0, z, 1)
-    sp.use_smooth = True
-    ob = bpy.data.objects.new(name, cu)
-    ob.data.materials.append(M_LET)
-    bpy.context.collection.objects.link(ob)
-    ob.parent = parent
-    for j, (x, z) in enumerate(ends):
-        bpy.ops.mesh.primitive_uv_sphere_add(segments=48, ring_count=24, radius=R * 0.999, location=(x + SHIFT - pivot_x, 0, z))
-        s = bpy.context.active_object
-        s.name = f"{name}_cap{j}"
-        bpy.ops.object.shade_smooth()
-        s.data.materials.append(M_LET)
-        s.parent = parent
-    return ob
+# ------------------------------------------------------------------ framing
+from bpy_extras.object_utils import world_to_camera_view
 
 
-def letter_root(k):
-    e = bpy.data.objects.new(f"root_{k}", None)
-    bpy.context.collection.objects.link(e)
-    e.location = (CX[k], 0, 0)
-    e.rotation_mode = "XYZ"
-    return e
+def frame_points():
+    pts = []
+    tt = 0.0
+    while tt < TOTAL:
+        letters, p, _, _, _ = pose_at(tt)
+        for d in ((R, 0, 0), (-R, 0, 0), (0, 0, R * 1.1), (0, 0, -R), (0, -R, 0)):
+            pts.append(p + Vector(d))
+        for k in LET:
+            lz = letters[k]["lz"]
+            sz = letters[k]["sz"]
+            w = INFO["w"][k] / 2 + 0.05
+            pts += [Vector((CX[k] - w, -0.12, 0)), Vector((CX[k] + w, -0.12, lz + TOP * sz + 0.03))]
+        tt += 1 / 60
+    return pts
 
 
-roots = {k: letter_root(k) for k in CX}
+PTS = frame_points()
+margin = 0.05
+for it in range(30):
+    bpy.context.view_layer.update()
+    cs = [world_to_camera_view(sc, CAM, q) for q in PTS]
+    xs = [c.x for c in cs]
+    ys = [c.y for c in cs]
+    span = max(max(xs) - min(xs), (max(ys) - min(ys)))
+    need = max((max(xs) - min(xs)) / (1 - 2 * margin), (max(ys) - min(ys)) / (1 - 2 * margin))
+    CAM.data.lens *= 1 / need
+    cy = (max(ys) + min(ys)) / 2
+    cx = (max(xs) + min(xs)) / 2
+    CAM.data.shift_y += (cy - 0.5) * (RH := sc.render.resolution_y) / max(sc.render.resolution_x, RH) * 1.0
+    CAM.data.shift_x += (cx - 0.5)
+print("FRAMING lens", round(CAM.data.lens, 2), "shift", round(CAM.data.shift_x, 3), round(CAM.data.shift_y, 3), "x", round(min(xs), 3), round(max(xs), 3), "y", round(min(ys), 3), round(max(ys), 3))
 
-# I
-make_tube("I", path_points([("L", (xI, R)), ("L", (xI, TOP - R))]), [(xI, R), (xI, TOP - R)], CX["I"], roots["I"])
-# P
-rf = 0.12
-p_spec = [
-    ("L", (xP, R)),
-    ("L", (xP, TOP - R - rf)),
-    ("A", (xP + rf, TOP - R - rf), rf, math.pi, math.pi / 2),
-    ("L", (xP + P_L, TOP - R)),
-    ("A", (xP + P_L, TOP - R - P_RB), P_RB, math.pi / 2, -math.pi / 2),
-    ("L", (xP, TOP - R - 2 * P_RB)),
-]
-make_tube("P", path_points(p_spec), [(xP, R), (xP + 0.0, TOP - R - 2 * P_RB)], CX["P"], roots["P"])
-# U
-u_spec = [
-    ("L", (xU, TOP - R)),
-    ("L", (xU, R + U_R)),
-    ("A", (xU + U_R, R + U_R), U_R, math.pi, 2 * math.pi),
-    ("L", (U_RIGHT, TOP - R)),
-]
-make_tube("U", path_points(u_spec), [(xU, TOP - R), (U_RIGHT, TOP - R)], CX["U"], roots["U"])
-
-# the dot
-bpy.ops.mesh.primitive_uv_sphere_add(segments=64, ring_count=32, radius=RD, location=(0, 0, 0))
-dot_mesh = bpy.context.active_object
-bpy.ops.object.shade_smooth()
-dot_mesh.data.materials.append(M_DOT)
-dot_mesh.name = "dot_mesh"
-dot = bpy.data.objects.new("dot", None)
-bpy.context.collection.objects.link(dot)
-dot.rotation_mode = "QUATERNION"
-dot_mesh.parent = dot
-
-# shadow catcher floor
-bpy.ops.mesh.primitive_plane_add(size=12, location=(0, 0, 0))
-floor = bpy.context.active_object
-floor.is_shadow_catcher = True
-floor.visible_glossy = False
-
-# lights
-def area(name, loc, target, size, energy, color=(1, 1, 1), shadow=False):
-    ld = bpy.data.lights.new(name, "AREA")
-    ld.use_shadow = shadow
-    ld.size = size
-    ld.energy = energy
-    ld.color = color
-    lo = bpy.data.objects.new(name, ld)
-    bpy.context.collection.objects.link(lo)
-    lo.location = loc
-    d = Vector(target) - Vector(loc)
-    lo.rotation_euler = d.to_track_quat("-Z", "Y").to_euler()
-    return lo
-
-area("key", (-2.6, -3.2, 3.6), (0, 0, 0.6), 2.6, TH["key"], (1.0, 0.98, 0.95))
-area("fill", (3.2, -2.6, 1.4), (0, 0, 0.6), 3.5, TH["fill"], (0.92, 0.95, 1.0))
-area("rim", (1.2, 3.4, 2.8), (0, 0, 0.7), 2.0, TH["rim"])
-area("top", (-0.4, -0.9, 4.5), (0, 0, 0.6), 3.0, TH["top"], shadow=True)
-
-# camera
-cam_d = bpy.data.cameras.new("cam")
-cam_d.lens = 54
-cam = bpy.data.objects.new("cam", cam_d)
-bpy.context.collection.objects.link(cam)
-cam.location = (0, -4.6, 1.42)
-look = Vector((0, 0, 0.82))
-cam.rotation_euler = (look - cam.location).to_track_quat("-Z", "Y").to_euler()
-scene.camera = cam
+# ------------------------------------------------------------------ keyframes
+_prev_dir = [Vector((0, 0, 1))]
 
 
-# ---------------------------------------------------------------- keyframes
-def apply_pose(p, frame):
-    for k, root in roots.items():
-        L = p.letters[k]
-        root.location = (CX[k] + L["loc"].x, L["loc"].y, L["loc"].z)
-        root.rotation_euler = Euler((L["rot"].x, L["rot"].y, L["rot"].z), "XYZ")
-        root.scale = L["scl"]
-        root.keyframe_insert("location", frame=frame)
-        root.keyframe_insert("rotation_euler", frame=frame)
-        root.keyframe_insert("scale", frame=frame)
-    # dot: squash vertically (keep bottom on its spot); stretch along velocity
-    sq = p.dot_squash
-    dot.location = p.dot - Vector((0, 0, (1 - sq) * RD))
-    dot.scale = (1 / math.sqrt(sq), 1 / math.sqrt(sq), sq)
-    dot.keyframe_insert("location", frame=frame)
-    dot.keyframe_insert("scale", frame=frame)
+def apply(t, frame):
+    letters, p, dirv, fac, mode = pose_at(t)
+    for k, o in LET.items():
+        q = letters[k]
+        sz = q["sz"]
+        sxy = 1 / math.sqrt(max(sz, 0.3))
+        o.location = (CX[k], 0, q["lz"])
+        o.rotation_euler = (q["lean"], q["tilt"], q["yaw"])
+        o.scale = (sxy, sxy, sz)
+        o.keyframe_insert("location", frame=frame)
+        o.keyframe_insert("rotation_euler", frame=frame)
+        o.keyframe_insert("scale", frame=frame)
+    if dirv.dot(_prev_dir[0]) < 0:
+        dirv = -dirv
+    _prev_dir[0] = dirv
+    q = Vector((0, 0, 1)).rotation_difference(dirv)
+    BALL.location = p
+    BALL.rotation_quaternion = q
+    s = 1 / math.sqrt(fac)
+    BALL.scale = (s, s, fac)
+    BALL.keyframe_insert("location", frame=frame)
+    BALL.keyframe_insert("rotation_quaternion", frame=frame)
+    BALL.keyframe_insert("scale", frame=frame)
 
+
+if a.check:
+    # collision check: ball vs letters outside contact phases
+    worst = []
+    tt = 0.0
+    while tt < TOTAL:
+        letters, p, dirv, fac, mode = pose_at(tt)
+        if mode not in ("contact",):
+            for k, o in LET.items():
+                q = letters[k]
+                sz = q["sz"]
+                sxy = 1 / math.sqrt(max(sz, 0.3))
+                from mathutils import Euler
+                M = Matrix.Translation((CX[k], 0, q["lz"])) @ Euler((q["lean"], q["tilt"], q["yaw"])).to_matrix().to_4x4() @ Matrix.Diagonal((sxy, sxy, sz, 1))
+                lp = M.inverted() @ p
+                hit = BVH[k].find_nearest(lp)
+                if hit[0] is not None:
+                    d = ((M @ hit[0]) - p).length
+                    inside = BVH[k].ray_cast(lp, Vector((0, 0, 1)))
+                    if d < R * 0.97:
+                        worst.append((round(tt, 3), k, round(d / R, 3), mode))
+        tt += 1 / 240
+    print("COLLISIONS", len(worst), worst[:40])
+    zs = []
+    tt = 0.0
+    while tt < TOTAL:
+        _, p, _, _, _ = pose_at(tt)
+        zs.append((p.z, p.x, p.y, tt))
+        tt += 1 / 120
+    print("BALL z max", max(zs), "x range", min(z[1] for z in zs), max(z[1] for z in zs), "y range", min(z[2] for z in zs), max(z[2] for z in zs))
+    if a.dump:
+        import json
+        rows = []
+        tt = 0.0
+        while tt < TOTAL:
+            L_, p, d_, f_, m_ = pose_at(tt)
+            rows.append([round(tt, 4), p.x, p.y, p.z, f_, m_] + [L_[k]["sz"] for k in "IPU"] + [L_[k]["lz"] for k in "IPU"])
+            tt += 1 / 120
+        json.dump(rows, open(a.dump, "w"))
+    sys.exit(0)
 
 SUB = 4
 n_frames = int(round(TOTAL * FPS))
 for i in range(0, n_frames * SUB + SUB + 1):
     f = i / SUB
-    apply_pose(pose_at(f / FPS), 1 + f)
-
-for ob in list(roots.values()) + [dot]:
-    if ob.animation_data and ob.animation_data.action:
-        act = ob.animation_data.action
+    apply(f / FPS, 1 + f)
+for ob in list(LET.values()) + [BALL]:
+    ad = ob.animation_data
+    if ad and ad.action:
         fcs = []
         try:
-            fcs = list(act.fcurves)
+            fcs = list(ad.action.fcurves)
         except AttributeError:
-            for layer in act.layers:
+            for layer in ad.action.layers:
                 for strip in layer.strips:
                     for cb in strip.channelbags:
                         fcs.extend(cb.fcurves)
         for fc in fcs:
             for kp in fc.keyframe_points:
                 kp.interpolation = "LINEAR"
-
-scene.frame_start = 1
-scene.frame_end = n_frames
-print(f"TOTAL {TOTAL:.2f}s frames {n_frames} @ {FPS}fps; A {T_A} B {T_B} C {T_C}")
-
-if args.blend:
-    bpy.ops.wm.save_as_mainfile(filepath=os.path.abspath(args.blend))
-
-os.makedirs(args.out, exist_ok=True)
-if args.still:
-    for s in args.still.split(","):
-        fr = int(round(float(s) * FPS)) + 1
-        scene.frame_set(fr)
-        scene.render.filepath = os.path.abspath(os.path.join(args.out, f"still_{float(s):05.2f}.png"))
-        bpy.ops.render.render(write_still=True)
-else:
-    a, b = 1, n_frames
-    if args.frames:
-        a, b = (int(v) for v in args.frames.split(":"))
-    for fr in range(a, b + 1):
-        scene.frame_set(fr)
-        scene.render.filepath = os.path.abspath(os.path.join(args.out, f"f{fr:04d}.png"))
-        bpy.ops.render.render(write_still=True)
+sc.frame_start = 1
+sc.frame_end = n_frames
+if a.blend:
+    bpy.ops.wm.save_as_mainfile(filepath=a.blend)
+if a.frames:
+    f0, f1 = (int(v) for v in a.frames.split(":"))
+    sc.frame_start, sc.frame_end = f0, f1
+sc.render.filepath = a.out.rstrip("/") + "/f"
+bpy.ops.render.render(animation=True)
