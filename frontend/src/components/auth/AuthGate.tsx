@@ -75,7 +75,7 @@ export default function AuthGate({ children }: { children: ReactNode }) {
     return (
       <div aria-busy="true" aria-label="Loading" className="boot" role="status">
         <img alt="" className="boot-mark" src="/ipu-logo.png" />
-        <IpuLoader size="md" />
+        <IpuLoader size="lg" />
       </div>
     );
   }

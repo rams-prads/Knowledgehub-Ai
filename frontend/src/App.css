@@ -1543,9 +1543,9 @@
 .thinking {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  gap: 2px;
   min-height: 44px;
-  margin-left: -6px;
+  margin-left: -13px;
   color: var(--text-3);
   font-size: 14.5px;
 }
@@ -3249,6 +3249,24 @@
   mix-blend-mode: lighten;
 }
 
+/* The clip keeps room above the letters for the dot's arcs, so the letters
+ * sit low in the frame (their middle is at 74% of its height). Beside text
+ * or inside an icon tile, lift the clip so the letters line up with the words
+ * or the tile's middle; the dot is still free to arc above. The -13px pulls
+ * the I onto the text edge (the frame has 20% empty room on its left). */
+.thinking .ipu-loader,
+.viewer-loading .ipu-loader,
+.ipu-loader.intake-loader,
+.doc-icon .ipu-loader {
+  transform: translateY(-24%);
+}
+
+/* On the start screen it is the only thing moving: a little larger, and
+ * tucked up under the crest so the pair reads as one group. */
+.boot .ipu-loader {
+  margin-top: -18px;
+}
+
 @keyframes loader-in {
   from {
     opacity: 0;
@@ -3268,8 +3286,8 @@
 .viewer-loading {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin-left: -6px;
+  gap: 2px;
+  margin-left: -13px;
 }
 
 .intake-loader {
