@@ -3239,6 +3239,17 @@
   object-fit: contain;
   background: transparent;
   animation: loader-in 420ms var(--ease-out) both;
+  /* Video compression leaves the outermost pixels a shade off the page
+   * colour, which can show as a faint box edge. Fade the outer 4% (the dot
+   * and letters stay inside the middle 90%). */
+  -webkit-mask-image:
+    linear-gradient(to right, transparent, #000 4%, #000 96%, transparent),
+    linear-gradient(to bottom, transparent, #000 4%, #000 96%, transparent);
+  -webkit-mask-composite: source-in;
+  mask-image:
+    linear-gradient(to right, transparent, #000 4%, #000 96%, transparent),
+    linear-gradient(to bottom, transparent, #000 4%, #000 96%, transparent);
+  mask-composite: intersect;
 }
 
 .ipu-loader.is-light video {
