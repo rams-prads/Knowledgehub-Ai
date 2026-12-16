@@ -156,3 +156,12 @@ export interface SessionInfo {
   auth_enabled: boolean;
   user: UserRecord | null;
 }
+
+/** Everything the app needs to open, from GET /bootstrap. The lists are
+ *  null when nobody is signed in. */
+export interface BootstrapData {
+  session: SessionInfo;
+  info: ServerInfo;
+  conversations: ConversationSummary[] | null;
+  documents: DocumentRecord[] | null;
+}

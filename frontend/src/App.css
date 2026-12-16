@@ -595,6 +595,79 @@
   font-size: 13px;
 }
 
+/* Placeholder rows while the chat list loads, so a slow start never looks
+   like an empty history. */
+.history-loading {
+  display: grid;
+  gap: 10px;
+  padding: 10px 10px 4px;
+}
+
+.history-loading span {
+  height: 10px;
+  border-radius: var(--r-pill);
+  background: linear-gradient(90deg, var(--hover) 0%, var(--press) 50%, var(--hover) 100%);
+  background-size: 200% 100%;
+  animation: history-shimmer 1.4s var(--ease) infinite;
+}
+
+.history-loading span:nth-child(2) {
+  width: 78%;
+}
+
+.history-loading span:nth-child(3) {
+  width: 62%;
+}
+
+@keyframes history-shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -100% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .history-loading span {
+    animation: none;
+  }
+}
+
+.history-problem {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin: 6px 10px 8px;
+  color: var(--text-2);
+  font-size: 13px;
+}
+
+.history-retry {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-pill);
+  background: var(--surface);
+  color: var(--navy-text);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 550;
+  cursor: pointer;
+}
+
+.history-retry:hover {
+  background: var(--navy-soft);
+}
+
+.history-retry:focus-visible {
+  outline: 2px solid var(--navy-ring);
+  outline-offset: 1px;
+}
+
 .history-group h3 {
   margin: 14px 10px 4px;
   color: var(--text-4);
@@ -2659,6 +2732,40 @@
   border-radius: var(--r-pill);
   background: var(--line);
   overflow: hidden;
+}
+
+.boot-note {
+  max-width: 300px;
+  margin: 0;
+  color: var(--text-3);
+  font-size: 13px;
+  line-height: 1.5;
+  text-align: center;
+  opacity: 0;
+  transition: opacity var(--base) var(--ease-out);
+}
+
+.boot-note.is-shown {
+  opacity: 1;
+}
+
+.boot-problem {
+  max-width: 340px;
+  text-align: center;
+}
+
+.boot-problem h1 {
+  margin: 0 0 6px;
+  color: var(--text);
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.boot-problem p {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 14px;
+  line-height: 1.5;
 }
 
 .boot-bar::after {

@@ -243,4 +243,35 @@ describe("ConversationList", () => {
     fireEvent.click(screen.getByText("Delete", { selector: "button.danger" }));
     expect(onDelete).toHaveBeenCalledWith("conv_1");
   });
+
+  it("shows loading, not an empty history, while the server wakes", () => {
+    render(
+      <ConversationList activeId={null} conversations={[]} search="" status="loading" onDelete={vi.fn()} onRename={vi.fn()} onSearch={vi.fn()} onSelect={vi.fn()} />,
+    );
+
+    expect(screen.getByLabelText("Loading your chats")).toBeTruthy();
+    expect(screen.queryByText("Your chats will appear here.")).toBeNull();
+  });
+
+  it("offers a retry when the list could not be loaded", () => {
+    const onRetry = vi.fn();
+    render(
+      <ConversationList
+        activeId={null}
+        conversations={conversations}
+        search=""
+        status="error"
+        onDelete={vi.fn()}
+        onRename={vi.fn()}
+        onRetry={onRetry}
+        onSearch={vi.fn()}
+        onSelect={vi.fn()}
+      />,
+    );
+
+    // The last list stays in view.
+    expect(screen.getByText("Attendance rules")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /try again/i }));
+    expect(onRetry).toHaveBeenCalled();
+  });
 });

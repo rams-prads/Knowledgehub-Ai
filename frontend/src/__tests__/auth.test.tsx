@@ -7,7 +7,7 @@ import UploadPanel from "../components/upload/UploadPanel";
 import { signedOutEvent } from "../services/api";
 
 const api = vi.hoisted(() => ({
-  getSession: vi.fn(),
+  getBootstrap: vi.fn(),
   signIn: vi.fn(),
   signOut: vi.fn(),
 }));
@@ -26,6 +26,25 @@ const dean = {
   last_login_at: null,
 };
 
+const info = {
+  app_name: "KnowledgeHub",
+  llm_configured: true,
+  answer_model: "gemini",
+  fallback_models: [],
+  embedding_model: "bge",
+  reranker: null,
+  query_rewrite: true,
+  auth_enabled: true,
+  max_upload_mb: 50,
+  ocr_enabled: true,
+  ocr_mode: "auto",
+};
+
+function opening(session: { auth_enabled: boolean; user: typeof dean | null }) {
+  const signedIn = Boolean(session.user) || !session.auth_enabled;
+  return { session, info, conversations: signedIn ? [] : null, documents: signedIn ? [] : null };
+}
+
 function Who() {
   const session = useSession();
   return <p>{session.user ? `Signed in as ${session.user.username}` : "Open access"}</p>;
@@ -38,7 +57,7 @@ afterEach(() => {
 
 describe("AuthGate", () => {
   it("shows the app straight away when login is off", async () => {
-    api.getSession.mockResolvedValue({ auth_enabled: false, user: null });
+    api.getBootstrap.mockResolvedValue(opening({ auth_enabled: false, user: null }));
 
     render(
       <AuthGate>
@@ -51,7 +70,9 @@ describe("AuthGate", () => {
   });
 
   it("asks for a sign-in, explains a refusal, then opens the app", async () => {
-    api.getSession.mockResolvedValue({ auth_enabled: true, user: null });
+    api.getBootstrap
+      .mockResolvedValueOnce(opening({ auth_enabled: true, user: null }))
+      .mockResolvedValue(opening({ auth_enabled: true, user: dean }));
     api.signIn.mockRejectedValueOnce(new Error("Wrong username or password.")).mockResolvedValueOnce(dean);
 
     render(
@@ -75,7 +96,7 @@ describe("AuthGate", () => {
   });
 
   it("returns to the sign-in screen when the session ends", async () => {
-    api.getSession.mockResolvedValue({ auth_enabled: true, user: dean });
+    api.getBootstrap.mockResolvedValue(opening({ auth_enabled: true, user: dean }));
 
     render(
       <AuthGate>
@@ -90,6 +111,51 @@ describe("AuthGate", () => {
     });
 
     await waitFor(() => expect(screen.getByLabelText("Password")).toBeTruthy());
+  });
+});
+
+describe("opening after a quiet spell", () => {
+  it("keeps trying while the server wakes, then opens", async () => {
+    api.getBootstrap
+      .mockRejectedValueOnce(new Error("Network Error"))
+      .mockResolvedValue(opening({ auth_enabled: true, user: dean }));
+
+    render(
+      <AuthGate>
+        <Who />
+      </AuthGate>,
+    );
+
+    expect(await screen.findByText("Signed in as dean", {}, { timeout: 4000 })).toBeTruthy();
+    expect(api.getBootstrap).toHaveBeenCalledTimes(2);
+  });
+
+  it("reloads everything on coming back to the tab after a while", async () => {
+    api.getBootstrap.mockResolvedValue(opening({ auth_enabled: true, user: dean }));
+    const now = vi.spyOn(Date, "now");
+    now.mockReturnValue(1_000_000);
+
+    render(
+      <AuthGate>
+        <Who />
+      </AuthGate>,
+    );
+    expect(await screen.findByText("Signed in as dean")).toBeTruthy();
+
+    const visibility = vi.spyOn(document, "visibilityState", "get");
+    visibility.mockReturnValue("hidden");
+    act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    now.mockReturnValue(1_000_000 + 5 * 60_000);
+    visibility.mockReturnValue("visible");
+    act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+
+    await waitFor(() => expect(api.getBootstrap).toHaveBeenCalledTimes(2));
+    visibility.mockRestore();
+    now.mockRestore();
   });
 });
 
