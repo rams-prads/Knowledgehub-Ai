@@ -10,6 +10,7 @@ from app.services.auth_service import (
     LoginThrottle,
     hash_password,
     make_token,
+    needs_renewal,
     read_token,
     verify_password,
 )
@@ -96,3 +97,12 @@ def test_startup_refuses_login_without_a_secret(monkeypatch):
 
     monkeypatch.setattr(settings, "SECRET_KEY", "s" * 48)
     main.check_auth_settings()
+
+
+def test_sessions_renew_only_past_half_life(secret, monkeypatch):
+    monkeypatch.setattr(settings, "SESSION_HOURS", 12)
+
+    assert not needs_renewal(make_token("user_1", hours=12))
+    assert needs_renewal(make_token("user_1", hours=5))
+    assert not needs_renewal(make_token("user_1", hours=5) + "x")  # forged
+    assert not needs_renewal(None)

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { continueIndexing, getDocuments } from "../services/api";
+import { readStartup, useStartup } from "../services/startup";
 import type { DocumentRecord } from "../types/api";
 
 const documentsCacheKey = "knowledgehub.documents";
@@ -56,7 +57,9 @@ function loadSessionIds(): string[] {
  * uploaded here, which is what the "Uploaded files only" scope means.
  */
 export function useDocuments() {
-  const [documents, setDocuments] = useState<DocumentRecord[]>(loadCachedDocuments);
+  const [documents, setDocuments] = useState<DocumentRecord[]>(
+    () => readStartup().data?.documents ?? loadCachedDocuments(),
+  );
   const [sessionDocumentIds, setSessionDocumentIds] = useState<string[]>(loadSessionIds);
 
   useEffect(() => {
@@ -75,44 +78,15 @@ export function useDocuments() {
     }
   }, []);
 
-  // Initial load. The state update happens in the promise callback, not
-  // synchronously in the effect body, which keeps react-hooks happy and
-  // avoids a cascading render on mount.
+  // The library comes with the app's opening request (services/startup.ts),
+  // which is asked again on coming back to the tab after a while, so this
+  // hook needs no request of its own on start or on focus. Asking here as
+  // well used to wake a second copy of a sleeping server.
+  const startup = useStartup();
   useEffect(() => {
-    let cancelled = false;
-
-    getDocuments()
-      .then((loaded) => {
-        if (!cancelled) {
-          setDocuments(loaded);
-        }
-      })
-      .catch(() => {
-        // Backend unreachable — keep the cached copy.
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  // A tab left open goes stale the moment anything is uploaded from another
-  // tab, browser, or machine. Re-read whenever this one comes back to the fore.
-  useEffect(() => {
-    function handleVisibilityChange() {
-      if (window.document.visibilityState === "visible") {
-        void refresh();
-      }
-    }
-
-    window.document.addEventListener("visibilitychange", handleVisibilityChange);
-    window.addEventListener("focus", handleVisibilityChange);
-
-    return () => {
-      window.document.removeEventListener("visibilitychange", handleVisibilityChange);
-      window.removeEventListener("focus", handleVisibilityChange);
-    };
-  }, [refresh]);
+    const loaded = startup.data?.documents;
+    if (loaded) setDocuments(loaded);
+  }, [startup.data]);
 
   const hasProcessing = documents.some(
     (document) => document.status === "processing",

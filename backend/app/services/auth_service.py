@@ -84,8 +84,8 @@ def make_token(user_id: str, hours: int | None = None) -> str:
     return f"{payload}.{_sign(payload)}"
 
 
-def read_token(token: str | None) -> str | None:
-    """The user id in a valid, unexpired token, else None."""
+def _valid_parts(token: str | None) -> tuple[str, int] | None:
+    """(user id, expiry) of a valid, unexpired token, else None."""
 
     if not token or not settings.SECRET_KEY:
         return None
@@ -101,7 +101,28 @@ def read_token(token: str | None) -> str | None:
     if not expires.isdigit() or int(expires) < time.time():
         return None
 
-    return user_id
+    return user_id, int(expires)
+
+
+def read_token(token: str | None) -> str | None:
+    """The user id in a valid, unexpired token, else None."""
+
+    parts = _valid_parts(token)
+    return parts[0] if parts else None
+
+
+def needs_renewal(token: str | None) -> bool:
+    """True for a valid token past half its life.
+
+    Sessions slide: someone who keeps using the app stays signed in, and
+    only a session left unused for SESSION_HOURS ends."""
+
+    parts = _valid_parts(token)
+
+    if parts is None:
+        return False
+
+    return parts[1] - time.time() < settings.SESSION_HOURS * 3600 / 2
 
 
 class LoginThrottle:

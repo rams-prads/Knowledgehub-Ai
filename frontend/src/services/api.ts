@@ -1,6 +1,8 @@
 import axios from "axios";
+import type { AxiosError, InternalAxiosRequestConfig } from "axios";
 
 import type {
+  BootstrapData,
   ChatMode,
   ChatResponse,
   ChunkRecord,
@@ -33,15 +35,72 @@ export function announceSignedOut() {
   window.dispatchEvent(new Event(signedOutEvent));
 }
 
-api.interceptors.response.use(undefined, (error) => {
-  const url = String(error?.config?.url ?? "");
-  if (axios.isAxiosError(error) && error.response?.status === 401 && !url.startsWith("/auth/")) {
+/** Reads give up after this long and are tried again. A server waking from
+ *  sleep answers in under ten seconds, so this only cuts off a request that
+ *  has truly stalled (for example one sent just before the laptop slept). */
+const READ_TIMEOUT_MS = 25_000;
+
+/** Waits before each new try of a failed read: about 1, 2 and 4 seconds. */
+const RETRY_DELAYS_MS = [1_000, 2_000, 4_000];
+
+type RetryConfig = InternalAxiosRequestConfig & { retryCount?: number };
+
+api.interceptors.request.use((config) => {
+  if ((config.method ?? "get").toLowerCase() === "get" && !config.timeout) {
+    config.timeout = READ_TIMEOUT_MS;
+  }
+  return config;
+});
+
+/** A failure worth trying again: no answer at all (network dropped, request
+ *  timed out) or the host or database saying it is not ready yet. */
+export function isTemporaryFailure(error: unknown): boolean {
+  if (!axios.isAxiosError(error)) return false;
+  if (!error.response) return error.code !== "ERR_CANCELED";
+  return [408, 429, 500, 502, 503, 504].includes(error.response.status);
+}
+
+function retryDelay(error: AxiosError, attempt: number): number {
+  const asked = Number(error.response?.headers?.["retry-after"]);
+  const base = RETRY_DELAYS_MS[attempt] ?? 4_000;
+  return Number.isFinite(asked) && asked > 0 ? Math.min(asked * 1000, 5_000) : base;
+}
+
+api.interceptors.response.use(undefined, async (error) => {
+  const config = (error as AxiosError)?.config as RetryConfig | undefined;
+  const url = String(config?.url ?? "");
+
+  if (axios.isAxiosError(error) && error.response?.status === 401 && !url.startsWith("/auth/") && url !== "/bootstrap") {
     announceSignedOut();
   }
+
+  // Reads change nothing, so a read that failed for a passing reason is
+  // simply sent again. Writes are never repeated here: a second upload or
+  // delete could do the thing twice.
+  const attempt = config?.retryCount ?? 0;
+  if (
+    config &&
+    (config.method ?? "get").toLowerCase() === "get" &&
+    attempt < RETRY_DELAYS_MS.length &&
+    isTemporaryFailure(error) &&
+    !config.signal?.aborted
+  ) {
+    config.retryCount = attempt + 1;
+    await new Promise((resolve) => window.setTimeout(resolve, retryDelay(error as AxiosError, attempt)));
+    return api.request(config);
+  }
+
   return Promise.reject(error);
 });
 
 // ---------------------------------------------------------------------- login
+
+/** Session, server info, chats and library in one request (see
+ *  services/startup.ts for why). */
+export async function getBootstrap(): Promise<BootstrapData> {
+  const response = await api.get<BootstrapData>("/bootstrap");
+  return response.data;
+}
 
 export async function getSession(): Promise<SessionInfo> {
   const response = await api.get<SessionInfo>("/auth/session");

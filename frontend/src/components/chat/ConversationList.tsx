@@ -1,12 +1,17 @@
-import { Check, Pencil, Scale, Search, Trash2, X } from "lucide-react";
+import { Check, Pencil, RotateCw, Scale, Search, Trash2, X } from "lucide-react";
 import { useId, useState } from "react";
 
+import type { HistoryStatus } from "../../hooks/useConversations";
 import type { ConversationSummary } from "../../types/api";
 
 interface ConversationListProps {
   conversations: ConversationSummary[];
   activeId: string | null;
   search: string;
+  /** Whether the list is the server's yet; defaults to ready. */
+  status?: HistoryStatus;
+  /** Ask the server for the list again after a failure. */
+  onRetry?: () => void;
   onSearch: (value: string) => void;
   onSelect: (id: string) => void;
   /** Kept for callers that pass it; the sidebar has its own New chat. */
@@ -36,6 +41,8 @@ export default function ConversationList({
   conversations,
   activeId,
   search,
+  status = "ready",
+  onRetry,
   onSearch,
   onSelect,
   onRename,
@@ -96,7 +103,29 @@ export default function ConversationList({
       ) : null}
 
       <div className="history-scroll">
-        {conversations.length === 0 ? (
+        {status === "error" ? (
+          <div className="history-problem" role="alert">
+            <span>
+              {conversations.length === 0 ? "Couldn’t load your chats." : "Couldn’t refresh your chats."}
+            </span>
+            {onRetry ? (
+              <button className="history-retry" type="button" onClick={onRetry}>
+                <RotateCw aria-hidden="true" size={13} />
+                Try again
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+
+        {conversations.length === 0 && status === "loading" ? (
+          <div aria-busy="true" aria-label="Loading your chats" className="history-loading" role="status">
+            <span />
+            <span />
+            <span />
+          </div>
+        ) : null}
+
+        {conversations.length === 0 && status === "ready" ? (
           <p className="history-empty">
             {search ? "No chat matches that search." : "Your chats will appear here."}
           </p>

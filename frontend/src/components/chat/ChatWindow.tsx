@@ -1,4 +1,5 @@
 import { CalendarCheck, ChevronDown, Download, FileText, Gavel, Library, UserCheck } from "lucide-react";
+import { isAxiosError } from "axios";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 
@@ -100,12 +101,23 @@ export default function ChatWindow({
     window.localStorage.setItem(modeStorageKey, mode);
   }, [mode]);
 
+  // Opening a saved chat can fail while the server wakes up or the network
+  // is down; the chat then stays this tab's chat and can be tried again.
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const [loadFailed, setLoadFailed] = useState(false);
+
   useEffect(() => {
     if (initialConversationId === null) {
       return;
     }
 
     let cancelled = false;
+
+    if (loadAttempt > 0) {
+      setIsLoading(true);
+      setError(null);
+      setLoadFailed(false);
+    }
 
     getConversation(initialConversationId)
       .then((conversation) => {
@@ -120,8 +132,14 @@ export default function ChatWindow({
       })
       .catch((loadError: unknown) => {
         if (cancelled) return;
-        setError(errorMessage(loadError, "Could not open this conversation."));
-        setConversationId(null);
+        if (isAxiosError(loadError) && loadError.response?.status === 404) {
+          // Deleted (perhaps in another tab): start fresh here.
+          setError("This chat no longer exists. Ask a question to start a new one.");
+          setConversationId(null);
+          return;
+        }
+        setLoadFailed(true);
+        setError("Couldn’t open this chat. Check your connection and try again.");
       })
       .finally(() => {
         if (!cancelled) setIsLoading(false);
@@ -130,7 +148,7 @@ export default function ChatWindow({
     return () => {
       cancelled = true;
     };
-  }, [initialConversationId]);
+  }, [initialConversationId, loadAttempt]);
 
   // Follow the answer as it streams, but only while the reader is already
   // at the bottom: scrolling back up to read stops the follow.
@@ -348,11 +366,11 @@ export default function ChatWindow({
       ? `Searching the ${sessionDocuments.length} document${sessionDocuments.length === 1 ? "" : "s"} uploaded from this browser`
       : `Searching all ${readyDocuments.length} document${readyDocuments.length === 1 ? "" : "s"} in the library`;
 
-  const showEmpty = isEmpty && !isLoading;
+  const showEmpty = isEmpty && !isLoading && !loadFailed;
 
   const composer = (
     <ChatInput
-      disabled={isLoading}
+      disabled={isLoading || loadFailed}
       isSending={isSending}
       mode={mode}
       scope={scopeValue}
@@ -428,6 +446,14 @@ export default function ChatWindow({
             {error ? (
               <p className="ask-error" role="alert">
                 {error}
+                {loadFailed ? (
+                  <>
+                    {" "}
+                    <button className="link-btn" type="button" onClick={() => setLoadAttempt((value) => value + 1)}>
+                      Try again
+                    </button>
+                  </>
+                ) : null}
               </p>
             ) : null}
             <div className="ask-end" ref={scrollRef} />

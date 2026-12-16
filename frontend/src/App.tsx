@@ -10,8 +10,8 @@ import UploadPanel from "./components/upload/UploadPanel";
 import { useConversations } from "./hooks/useConversations";
 import { useDocuments } from "./hooks/useDocuments";
 import { useTheme } from "./hooks/useTheme";
-import { getHealth, getInfo } from "./services/api";
 import { readCurrentChat, saveCurrentChat } from "./services/currentChat";
+import { useStartup } from "./services/startup";
 import type { RetrievalScope, ServerInfo } from "./types/api";
 import "./App.css";
 
@@ -27,7 +27,10 @@ export default function App() {
   const [view, setView] = useState<View>("ask");
   const { documents, sessionDocuments, addDocument, replaceDocument, removeDocument } = useDocuments();
   const history = useConversations();
-  const [info, setInfo] = useState<ServerInfo | null>(null);
+  // Server info and whether it answers come with the opening request.
+  const startup = useStartup();
+  const info: ServerInfo | null = startup.data?.info ?? null;
+  const backendStatus: BackendStatus = startup.reachable ? "healthy" : "offline";
   // Per tab: a reload keeps the chat, a new tab opens a new one.
   const [conversationId, setConversationId] = useState<string | null>(readCurrentChat);
   // Bumped to remount the chat when switching conversations.
@@ -35,7 +38,6 @@ export default function App() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(() => window.localStorage.getItem(collapsedStorageKey) === "true");
   const [activeDocumentId, setActiveDocumentId] = useState<string | null>(null);
-  const [backendStatus, setBackendStatus] = useState<BackendStatus>("checking");
   const [retrievalScope, setRetrievalScope] = useState<RetrievalScope>(() =>
     window.localStorage.getItem(scopeStorageKey) === "session" ? "session" : "database",
   );
@@ -57,21 +59,6 @@ export default function App() {
     saveCurrentChat(conversationId);
   }, [conversationId]);
 
-  useEffect(() => {
-    let isMounted = true;
-
-    getHealth().then((status) => {
-      if (isMounted) setBackendStatus(status);
-    });
-
-    getInfo().then((loaded) => {
-      if (isMounted) setInfo(loaded);
-    });
-
-    return () => {
-      isMounted = false;
-    };
-  }, []);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -176,6 +163,8 @@ export default function App() {
             activeId={view === "ask" ? conversationId : null}
             conversations={history.conversations}
             search={history.search}
+            status={history.status}
+            onRetry={history.refresh}
             onDelete={(id) => void deleteConversation(id)}
             onRename={(id, title) => void history.rename(id, title)}
             onSearch={history.setSearch}

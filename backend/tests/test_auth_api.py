@@ -211,3 +211,36 @@ def test_admin_is_created_from_settings_on_start(migrated_database, fake_models,
 
     with migrated_database.begin() as connection:
         assert connection.execute(text("SELECT count(*) FROM users")).scalar() == 1
+
+
+def test_bootstrap_hides_lists_until_signed_in(auth_on):
+    client = auth_on
+    client.cookies.clear()
+
+    body = client.get("/api/bootstrap").json()
+    assert body["session"] == {"auth_enabled": True, "user": None}
+    assert body["conversations"] is None and body["documents"] is None
+    assert body["info"]["auth_enabled"] is True
+
+    login(client, "dean", "dean-password")
+    response = client.get("/api/bootstrap")
+    body = response.json()
+    assert body["session"]["user"]["username"] == "dean"
+    assert isinstance(body["conversations"], list)
+    assert isinstance(body["documents"], list)
+    assert response.headers["cache-control"] == "no-store"
+
+
+def test_half_used_session_gets_a_fresh_cookie(auth_on, monkeypatch):
+    client = auth_on
+    login(client, "dean", "dean-password")
+
+    # A fresh session is left alone.
+    assert "set-cookie" not in client.get("/api/auth/session").headers
+
+    dean = client.get("/api/auth/session").json()["user"]["id"]
+    client.cookies.clear()
+    client.cookies.set("kh_session", auth_service.make_token(dean, hours=1))
+
+    renewed = client.get("/api/bootstrap")
+    assert "kh_session=" in renewed.headers["set-cookie"]

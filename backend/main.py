@@ -11,8 +11,10 @@ from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import or_
+from sqlalchemy.exc import InterfaceError, OperationalError
 
 from app.api.router import api_router
 from app.core.config import settings
@@ -296,6 +298,50 @@ app = FastAPI(
     version=settings.API_VERSION,
     lifespan=lifespan,
 )
+
+
+class NoStoreApi:
+    """Marks every /api answer "Cache-Control: no-store" unless the route
+    set its own, so no browser or proxy keeps an old chat list or session
+    and shows it after a reload. Plain ASGI (not BaseHTTPMiddleware), so
+    streamed answers pass through untouched."""
+
+    def __init__(self, asgi_app):
+        self.app = asgi_app
+
+    async def __call__(self, scope, receive, send):
+
+        if scope["type"] != "http" or not scope.get("path", "").startswith("/api"):
+            await self.app(scope, receive, send)
+            return
+
+        async def send_with_header(message):
+            if message["type"] == "http.response.start":
+                headers = list(message.get("headers", []))
+                if not any(name.lower() == b"cache-control" for name, _ in headers):
+                    headers.append((b"cache-control", b"no-store"))
+                message = {**message, "headers": headers}
+            await send(message)
+
+        await self.app(scope, receive, send_with_header)
+
+
+app.add_middleware(NoStoreApi)
+
+
+@app.exception_handler(OperationalError)
+@app.exception_handler(InterfaceError)
+async def database_unreachable(request, error):
+    """The database dropped or refused a connection, as Neon's free tier
+    does while it wakes from sleep. Say so with 503 (and Retry-After), which
+    the app retries, instead of a bare 500 it would show as a failure."""
+
+    logger.warning("Database unreachable for %s %s: %s", request.method, request.url.path, error)
+    return JSONResponse(
+        status_code=503,
+        content={"detail": "The database is waking up. Try again in a moment."},
+        headers={"Retry-After": "2"},
+    )
 
 # Only needed when the frontend is served from another origin (for
 # example a separate static host). Same-origin hosting needs none.

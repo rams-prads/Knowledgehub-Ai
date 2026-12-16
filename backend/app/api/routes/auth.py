@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy.orm import Session
 
-from app.api.deps import SESSION_COOKIE, current_user, require_admin, require_user
+from app.api.deps import SESSION_COOKIE, current_user, request_token, require_admin, require_user
 from app.core.config import settings
 from app.database.database import get_db
 from app.models.user import User
@@ -13,7 +13,7 @@ from app.schemas.auth import (
     UserCreate,
     UserResponse,
 )
-from app.services.auth_service import AuthError, AuthService, make_token, verify_password
+from app.services.auth_service import AuthError, AuthService, make_token, needs_renewal, verify_password
 
 router = APIRouter(tags=["Auth"])
 
@@ -25,10 +25,35 @@ def login_disabled():
     raise HTTPException(status_code=404, detail="Login is turned off on this server.")
 
 
-@router.get("/auth/session", response_model=SessionResponse)
-def session(user: User | None = Depends(current_user)):
-    """Whether login is on, and who is signed in. Never fails."""
+def set_session_cookie(request: Request, response: Response, token: str) -> None:
 
+    response.set_cookie(
+        SESSION_COOKIE,
+        token,
+        max_age=settings.SESSION_HOURS * 3600,
+        httponly=True,
+        samesite="lax",
+        secure=request.url.scheme == "https",
+        path="/",
+    )
+
+
+def renew_session(request: Request, response: Response, user: User | None) -> None:
+    """Give a signed-in browser a fresh cookie once its session is half
+    used, so a tab in daily use is not signed out mid-question. Only the
+    browser's own cookie is renewed; a script's bearer token is left alone."""
+
+    token = request.cookies.get(SESSION_COOKIE)
+
+    if user is not None and token and request_token(request) == token and needs_renewal(token):
+        set_session_cookie(request, response, make_token(user.id))
+
+
+@router.get("/auth/session", response_model=SessionResponse)
+def session(request: Request, response: Response, user: User | None = Depends(current_user)):
+    """Whether login is on, and who is signed in."""
+
+    renew_session(request, response, user)
     return {"auth_enabled": settings.AUTH_ENABLED, "user": user}
 
 
@@ -46,16 +71,7 @@ def login(body: LoginRequest, request: Request, response: Response, db: Session 
         raise HTTPException(status_code=401, detail=str(error)) from error
 
     token = make_token(user.id)
-
-    response.set_cookie(
-        SESSION_COOKIE,
-        token,
-        max_age=settings.SESSION_HOURS * 3600,
-        httponly=True,
-        samesite="lax",
-        secure=request.url.scheme == "https",
-        path="/",
-    )
+    set_session_cookie(request, response, token)
 
     return {"user": user, "token": token, "expires_in_hours": settings.SESSION_HOURS}
 
