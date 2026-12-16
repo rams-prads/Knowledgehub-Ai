@@ -19,6 +19,7 @@ import httpx
 from google import genai
 from google.genai import errors, types
 
+from app.core import tuning
 from app.core.config import settings
 
 logger = logging.getLogger(__name__)
@@ -98,9 +99,20 @@ class GeminiProvider:
 
         return contents
 
-    def _config(self, system: str | None, json_schema: dict | None = None, temperature=None):
+    def _config(
+        self,
+        system: str | None,
+        json_schema: dict | None = None,
+        temperature=None,
+        thinking: str | None = None,
+    ):
 
         options = {}
+
+        thinking = (thinking or "").strip().upper()
+
+        if thinking:
+            options["thinking_config"] = types.ThinkingConfig(thinking_level=thinking)
 
         if system:
             options["system_instruction"] = system
@@ -126,18 +138,42 @@ class GeminiProvider:
         return isinstance(error, (httpx.TransportError, TimeoutError, ConnectionError))
 
     @staticmethod
+    def _thinking_refused(error: Exception, config) -> bool:
+        """A model that takes no thinking level refuses the request (400)."""
+
+        return (
+            getattr(config, "thinking_config", None) is not None
+            and isinstance(error, errors.APIError)
+            and error.code == 400
+            and "thinking" in str(error).lower()
+        )
+
+    @staticmethod
+    def _without_thinking(config):
+
+        return config.model_copy(update={"thinking_config": None})
+
+    @staticmethod
     def _is_quota(error: Exception) -> bool:
 
         return isinstance(error, errors.APIError) and error.code == 429
 
     def _skip_model(self, error: Exception) -> bool:
         """True when retrying the same model is unlikely to help soon: an
-        exhausted free quota, or Google reporting the model overloaded."""
+        exhausted free quota, Google reporting the model overloaded (503),
+        or the model running out of time (504, or no reply in time).
+
+        A model that timed out once on the free tier usually times out
+        again, and each try can cost the full timeout, so the next model is
+        asked instead of the same one."""
 
         if self._is_quota(error) and "quota" in str(error).lower():
             return True
 
-        return isinstance(error, errors.APIError) and error.code == 503
+        if isinstance(error, errors.APIError):
+            return error.code in (503, 504)
+
+        return isinstance(error, (httpx.TransportError, TimeoutError, ConnectionError))
 
     @staticmethod
     def _deadline() -> float | None:
@@ -155,9 +191,27 @@ class GeminiProvider:
                 "Gemini is too busy to answer right now. Wait a minute and ask again."
             ) from last_error
 
-    def _call_config(self, config, deadline: float | None):
+    def _call_config(self, config, deadline: float | None, silence: float | None = None):
         """Shorten the HTTP timeout so one slow call cannot use up the time
-        left for the question."""
+        left for the question.
+
+        With silence (streams only), the connection is given up when no
+        bytes arrive for that many seconds, while Google is still told the
+        whole time left, so a long answer that keeps arriving is not cut
+        off by its server."""
+
+        if silence:
+            remaining = settings.LLM_TIMEOUT_SECONDS
+
+            if deadline is not None:
+                remaining = max(5, int(deadline - time.monotonic()))
+
+            silence = min(silence, remaining)
+
+            return config.model_copy(update={"http_options": types.HttpOptions(
+                timeout=int(silence * 1000),
+                headers={"X-Server-Timeout": str(remaining)},
+            )})
 
         if deadline is None:
             return config
@@ -169,8 +223,10 @@ class GeminiProvider:
 
         return config.model_copy(update={"http_options": types.HttpOptions(timeout=remaining * 1000)})
 
-    def _with_fallback(self, models: list[str], call, deadline: float | None = None):
-        """Run call(model) across the fallback chain with retries."""
+    def _with_fallback(self, models: list[str], call, deadline: float | None = None, state: dict | None = None):
+        """Run call(model) across the fallback chain with retries. When
+        state holds the request config and a model refuses its thinking
+        level, the config loses the thinking level and the call is retried."""
 
         last_error = None
         deadline = deadline if deadline is not None else self._deadline()
@@ -190,6 +246,11 @@ class GeminiProvider:
                 except Exception as error:
 
                     last_error = error
+
+                    if state is not None and self._thinking_refused(error, state["config"]):
+                        logger.warning("Gemini %s takes no thinking level, asking without one", model)
+                        state["config"] = self._without_thinking(state["config"])
+                        continue
 
                     if not self._is_transient(error):
                         raise
@@ -221,15 +282,15 @@ class GeminiProvider:
     ) -> str:
 
         contents = self._contents(prompt, history)
-        config = self._config(system)
+        state = {"config": self._config(system, thinking=tuning.get("GEMINI_THINKING_LEVEL"))}
 
         def call(model, deadline):
             response = self.client.models.generate_content(
-                model=model, contents=contents, config=self._call_config(config, deadline)
+                model=model, contents=contents, config=self._call_config(state["config"], deadline)
             )
             return response.text or ""
 
-        return self._with_fallback(models or settings.gemini_models, call, deadline)
+        return self._with_fallback(models or settings.gemini_models, call, deadline, state)
 
     def generate_json(
         self,
@@ -240,17 +301,28 @@ class GeminiProvider:
     ) -> dict:
 
         contents = self._contents(prompt, None)
-        config = self._config(system, json_schema=schema)
+        state = {
+            "config": self._config(
+                system, json_schema=schema, thinking=tuning.get("GEMINI_FAST_THINKING_LEVEL")
+            )
+        }
 
         def call(model, deadline):
             response = self.client.models.generate_content(
-                model=model, contents=contents, config=self._call_config(config, deadline)
+                model=model, contents=contents, config=self._call_config(state["config"], deadline)
             )
             return json.loads(response.text or "{}")
+
+        # The rewrite only sharpens the search, and search has a rule-based
+        # fallback, so it gets a short budget of its own.
+        budget = settings.QUERY_REWRITE_BUDGET_SECONDS
+        deadline = time.monotonic() + budget if budget > 0 else None
 
         return self._with_fallback(
             models or [settings.GEMINI_FAST_MODEL, *settings.gemini_models],
             call,
+            deadline=deadline,
+            state=state,
         )
 
     def generate_stream(
@@ -273,7 +345,7 @@ class GeminiProvider:
         LLM_DEADLINE_SECONDS budget (or the deadline passed in)."""
 
         contents = self._contents(prompt, history)
-        config = self._config(system)
+        config = self._config(system, thinking=tuning.get("GEMINI_THINKING_LEVEL"))
         last_error = None
         deadline = deadline if deadline is not None else self._deadline()
         restarts = 0
@@ -287,7 +359,11 @@ class GeminiProvider:
 
                 try:
                     for piece in self.client.models.generate_content_stream(
-                        model=model, contents=contents, config=self._call_config(config, deadline)
+                        model=model,
+                        contents=contents,
+                        config=self._call_config(
+                            config, deadline, silence=settings.GEMINI_STREAM_SILENCE_SECONDS or None
+                        ),
                     ):
                         if piece.text:
                             produced = True
@@ -299,6 +375,12 @@ class GeminiProvider:
                     raise
 
                 except Exception as error:
+
+                    if not produced and self._thinking_refused(error, config):
+                        logger.warning("Gemini %s takes no thinking level, asking without one", model)
+                        config = self._without_thinking(config)
+                        last_error = error
+                        continue
 
                     if not self._is_transient(error):
                         raise

@@ -14,6 +14,7 @@ import logging
 import math
 import threading
 
+from app.core import tuning
 from app.core.config import settings
 
 logger = logging.getLogger(__name__)
@@ -31,7 +32,12 @@ class RerankerService:
     @property
     def available(self) -> bool:
 
-        return settings.RERANKER_ENABLED and not RerankerService._failed
+        return bool(tuning.get("RERANKER_ENABLED")) and not RerankerService._failed
+
+    @property
+    def loaded(self) -> bool:
+
+        return RerankerService._model is not None
 
     def _load(self):
 

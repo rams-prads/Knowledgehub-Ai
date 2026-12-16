@@ -1,5 +1,5 @@
-"""The Gemini fallback chain: an overloaded model is skipped at once, and a
-question never waits on Gemini past LLM_DEADLINE_SECONDS."""
+"""The Gemini fallback chain: an overloaded or timed-out model is skipped
+at once, and a question never waits on Gemini past LLM_DEADLINE_SECONDS."""
 
 import pytest
 from google.genai import errors
@@ -89,10 +89,11 @@ def test_stream_gives_up_with_a_clear_error_after_the_deadline(provider, monkeyp
     clock = {"now": 1000.0}
     monkeypatch.setattr(gemini_provider.time, "monotonic", lambda: clock["now"])
     monkeypatch.setattr(settings, "LLM_DEADLINE_SECONDS", 60)
+    monkeypatch.setattr(settings, "LLM_MAX_RETRIES", 5)
 
     def behaviour(model):
-        clock["now"] += 45  # each attempt times out after 45 s
-        raise TimeoutError("read timed out")
+        clock["now"] += 45  # each attempt fails after 45 s
+        raise errors.ServerError(500, {"error": {"code": 500, "message": "internal", "status": "INTERNAL"}})
 
     models = use_models(provider, behaviour)
 
@@ -101,6 +102,47 @@ def test_stream_gives_up_with_a_clear_error_after_the_deadline(provider, monkeyp
 
     # 45 s, then 90 s: past the 60 s deadline, so no third attempt.
     assert len(models.calls) == 2
+
+
+def test_a_timed_out_model_is_not_asked_again(provider):
+
+    def behaviour(model):
+        if model == "main-model":
+            raise TimeoutError("read timed out")
+        return iter(["The Dean ", "may condone."])
+
+    models = use_models(provider, behaviour)
+
+    assert "".join(provider.generate_stream("q")) == "The Dean may condone."
+    assert models.calls == ["main-model", "lite-model"]
+
+
+def test_a_deadline_exceeded_model_is_not_asked_again(provider):
+
+    def behaviour(model):
+        if model == "main-model":
+            raise deadline_exceeded()
+        return ["fine"]
+
+    models = use_models(provider, behaviour)
+
+    assert provider.generate("q") == "fine"
+    assert models.calls == ["main-model", "lite-model"]
+
+
+def test_stream_timeout_is_the_silence_limit_and_google_gets_the_time_left(provider, monkeypatch):
+
+    monkeypatch.setattr(gemini_provider.time, "monotonic", lambda: 0.0)
+    monkeypatch.setattr(settings, "LLM_TIMEOUT_SECONDS", 45)
+
+    config = provider._config(None)
+
+    streamed = provider._call_config(config, 150.0, silence=25)
+    assert streamed.http_options.timeout == 25_000
+    assert streamed.http_options.headers["X-Server-Timeout"] == "150"
+
+    # Never longer than the time left.
+    assert provider._call_config(config, 10.0, silence=25).http_options.timeout == 10_000
 
 
 def test_call_timeout_shrinks_to_the_time_left(provider, monkeypatch):
@@ -133,9 +175,10 @@ def test_stream_writes_an_answer_again_when_gemini_drops_it_partway(provider):
     models = use_models(provider, behaviour)
     received = list(provider.generate_stream("q"))
 
-    # The half answer, then the marker to drop it, then the whole answer.
+    # The half answer, then the marker to drop it, then the whole answer
+    # from the next model (a model that ran out of time is not asked again).
     assert received == ["The Dean ", RESTART, "The Dean ", "may condone."]
-    assert models.calls == ["main-model", "main-model"]
+    assert models.calls == ["main-model", "lite-model"]
 
 
 def test_stream_stops_writing_again_after_the_restart_limit(provider, monkeypatch):
