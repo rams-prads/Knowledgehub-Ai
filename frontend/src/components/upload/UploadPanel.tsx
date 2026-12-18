@@ -298,8 +298,9 @@ export default function UploadPanel({
 }
 
 function plural(count: number, one: string, many?: string): string {
-  if (many) return `${count} ${count === 1 ? one : many}`;
-  return `${count} ${one}${count === 1 ? "" : "s"}`;
+  const shown = count.toLocaleString("en-IN");
+  if (many) return `${shown} ${count === 1 ? one : many}`;
+  return `${shown} ${one}${count === 1 ? "" : "s"}`;
 }
 
 interface StatusMessageProps {

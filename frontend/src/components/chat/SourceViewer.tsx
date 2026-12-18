@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronUp, ExternalLink, FileText, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import IpuLoader from "../common/IpuLoader";
 
@@ -27,6 +27,7 @@ export default function SourceViewer({ source, onClose }: SourceViewerProps) {
   const [loaded, setLoaded] = useState<{ key: string; chunks: ChunkRecord[] } | null>(null);
   const [showPage, setShowPage] = useState(isPdf(source.filename));
   const [failed, setFailed] = useState(false);
+  const citedRef = useRef<HTMLDivElement | null>(null);
 
   const sourceKey = `${source.document_id}:${source.chunk_index}`;
   const pdf = isPdf(source.filename);
@@ -63,6 +64,15 @@ export default function SourceViewer({ source, onClose }: SourceViewerProps) {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
+
+  // The text before the citation loads above it; bring the cited passage
+  // itself to the top so the reader does not land on the wrong clause.
+  const loadedKey = loaded?.key;
+  useEffect(() => {
+    if (loadedKey === sourceKey) {
+      citedRef.current?.scrollIntoView({ block: "start" });
+    }
+  }, [loadedKey, sourceKey]);
 
   const chunks =
     loaded?.key === sourceKey
@@ -112,7 +122,11 @@ export default function SourceViewer({ source, onClose }: SourceViewerProps) {
             {chunks.map((chunk) => {
               const cited = chunk.chunk_index === source.chunk_index;
               return (
-                <div className={`viewer-passage ${cited ? "is-cited" : "is-context"}`} key={chunk.chunk_index}>
+                <div
+                  className={`viewer-passage ${cited ? "is-cited" : "is-context"}`}
+                  key={chunk.chunk_index}
+                  ref={cited ? citedRef : undefined}
+                >
                   <span className="viewer-label">
                     {cited ? "Cited passage" : chunk.chunk_index < source.chunk_index ? "Before" : "After"}
                   </span>

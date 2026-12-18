@@ -177,7 +177,10 @@ class ChatService:
             if t.content.strip()
         ]
 
-        return turns[-settings.HISTORY_MESSAGES:]
+        keep = settings.HISTORY_MESSAGES
+
+        # turns[-0:] would be every turn, so 0 needs its own case.
+        return turns[-keep:] if keep > 0 else []
 
     def understand(
         self,

@@ -169,7 +169,7 @@ class QueryService:
 
         result = self.llm.generate_json(
             REWRITE_PROMPT.format(
-                history=format_history(history[-settings.HISTORY_MESSAGES:]),
+                history=format_history(history[-settings.HISTORY_MESSAGES:] if settings.HISTORY_MESSAGES > 0 else []),
                 question=question,
                 count=max(settings.MULTI_QUERY_COUNT - 1, 0),
             ),

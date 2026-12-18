@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-theme="light">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/png" href="/ipu-logo.png" />
@@ -10,19 +10,6 @@
       content="Ask about the university's rules and get answers that quote the provision, with its section and page."
     />
     <title>Knowledge Hub IPU Agent</title>
-    <script>
-      // Apply the saved theme before the first paint, so a dark-mode user
-      // never sees a white flash and everyone else starts on white.
-      (function () {
-        try {
-          var saved = localStorage.getItem("knowledgehub.theme");
-          var dark =
-            saved === "dark" ||
-            (saved === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches);
-          document.documentElement.dataset.theme = dark ? "dark" : "light";
-        } catch (e) {}
-      })();
-    </script>
   </head>
   <body>
     <div id="root"></div>

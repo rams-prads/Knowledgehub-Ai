@@ -2,7 +2,12 @@ import axios from "axios";
 import type { AxiosError, InternalAxiosRequestConfig } from "axios";
 
 import type {
+  AdminOverview,
   BootstrapData,
+  FeedbackSummary,
+  SettingField,
+  SettingValue,
+  UserRole,
   ChatMode,
   ChatResponse,
   ChunkRecord,
@@ -477,4 +482,50 @@ export async function getInfo(): Promise<ServerInfo | null> {
   } catch {
     return null;
   }
+}
+
+// ------------------------------------------------------------------ admin
+
+export async function getSettings(): Promise<SettingField[]> {
+  const response = await api.get<{ fields: SettingField[] }>("/admin/settings");
+  return response.data.fields;
+}
+
+export async function saveSettings(values: Record<string, SettingValue>): Promise<SettingField[]> {
+  const response = await api.put<{ fields: SettingField[] }>("/admin/settings", { values });
+  return response.data.fields;
+}
+
+export async function resetSettings(keys?: string[]): Promise<SettingField[]> {
+  const response = await api.post<{ fields: SettingField[] }>("/admin/settings/reset", { keys: keys ?? null });
+  return response.data.fields;
+}
+
+export async function getAdminOverview(): Promise<AdminOverview> {
+  const response = await api.get<AdminOverview>("/admin/overview");
+  return response.data;
+}
+
+export async function getFeedbackSummary(): Promise<FeedbackSummary> {
+  const response = await api.get<FeedbackSummary>("/feedback");
+  return response.data;
+}
+
+export async function getUsers(): Promise<UserRecord[]> {
+  const response = await api.get<UserRecord[]>("/users");
+  return response.data;
+}
+
+export async function createUser(user: {
+  username: string;
+  password: string;
+  role: UserRole;
+  display_name: string | null;
+}): Promise<UserRecord> {
+  const response = await api.post<UserRecord>("/users", user);
+  return response.data;
+}
+
+export async function deleteUser(id: string): Promise<void> {
+  await api.delete(`/users/${id}`);
 }
