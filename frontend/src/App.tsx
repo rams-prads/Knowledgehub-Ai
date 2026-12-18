@@ -15,7 +15,7 @@ import { useStartup } from "./services/startup";
 import type { RetrievalScope, ServerInfo } from "./types/api";
 import "./App.css";
 
-type View = "ask" | "library" | "settings";
+type View = "ask" | "library";
 export type BackendStatus = "checking" | "healthy" | "offline";
 
 const scopeStorageKey = "knowledgehub.retrievalScope";
@@ -39,6 +39,7 @@ export default function App() {
   // Bumped to remount the chat when switching conversations.
   const [chatKey, setChatKey] = useState(0);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(() => window.localStorage.getItem(collapsedStorageKey) === "true");
   const [activeDocumentId, setActiveDocumentId] = useState<string | null>(null);
   const [retrievalScope, setRetrievalScope] = useState<RetrievalScope>(() =>
@@ -182,7 +183,14 @@ export default function App() {
             role={session.user ? session.user.role : null}
             status={backendStatus}
             userName={userName}
-            onOpenSettings={isAdmin ? () => go("settings") : undefined}
+            onOpenSettings={
+              isAdmin
+                ? () => {
+                    setMenuOpen(false);
+                    setSettingsOpen(true);
+                  }
+                : undefined
+            }
             onSignOut={session.user ? () => void session.signOut() : undefined}
           />
         </div>
@@ -199,7 +207,7 @@ export default function App() {
           <Menu size={20} />
         </button>
         <span className="topbar-title">
-          {view === "library" ? "Library" : view === "settings" ? "Settings" : "Knowledge Hub"}
+          {view === "library" ? "Library" : "Knowledge Hub"}
         </span>
         <button
           aria-label="New chat"
@@ -256,16 +264,16 @@ export default function App() {
           />
         </div>
 
-        {isAdmin && view === "settings" ? (
-          <div className="view">
-            <SettingsPanel
-              authEnabled={session.authEnabled}
-              user={session.user}
-              onInfoChanged={(next) => setSavedInfo({ info: next, at: Date.now() })}
-            />
-          </div>
-        ) : null}
       </main>
+
+      {isAdmin && settingsOpen ? (
+        <SettingsPanel
+          authEnabled={session.authEnabled}
+          user={session.user}
+          onClose={() => setSettingsOpen(false)}
+          onInfoChanged={(next) => setSavedInfo({ info: next, at: Date.now() })}
+        />
+      ) : null}
 
       {menuOpen ? (
         <div className="scrim is-left" role="presentation" onClick={() => setMenuOpen(false)}>
