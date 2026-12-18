@@ -1,7 +1,6 @@
-import { ChevronsUpDown, LogOut, Monitor, Moon, Sun } from "lucide-react";
+import { ChevronsUpDown, LogOut, Settings } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 
-import type { ThemeChoice } from "../../hooks/useTheme";
 import type { ServerInfo, UserRole } from "../../types/api";
 
 type Status = "checking" | "healthy" | "offline";
@@ -11,9 +10,9 @@ interface AccountMenuProps {
   role: UserRole | null;
   status: Status;
   info: ServerInfo | null;
-  theme: ThemeChoice;
-  onThemeChange: (theme: ThemeChoice) => void;
   onSignOut?: () => void;
+  /** Opens the Settings page; only given to administrators. */
+  onOpenSettings?: () => void;
   /** Avatar only, for the collapsed sidebar. */
   compact?: boolean;
 }
@@ -24,21 +23,14 @@ const statusText: Record<Status, string> = {
   offline: "Server offline",
 };
 
-const themes: Array<{ value: ThemeChoice; label: string; icon: typeof Sun }> = [
-  { value: "light", label: "Light", icon: Sun },
-  { value: "dark", label: "Dark", icon: Moon },
-  { value: "system", label: "Device", icon: Monitor },
-];
-
 /** The account button at the foot of the sidebar and its menu. */
 export default function AccountMenu({
   userName,
   role,
   status,
   info,
-  theme,
-  onThemeChange,
   onSignOut,
+  onOpenSettings,
   compact = false,
 }: AccountMenuProps) {
   const [open, setOpen] = useState(false);
@@ -82,27 +74,6 @@ export default function AccountMenu({
             </span>
           </div>
 
-          <div className="account-menu-section">
-            <p className="account-menu-label" id={`${menuId}-theme`}>
-              Appearance
-            </p>
-            <div aria-labelledby={`${menuId}-theme`} className="theme-pick" role="radiogroup">
-              {themes.map(({ value, label, icon: Icon }) => (
-                <button
-                  aria-checked={theme === value}
-                  key={value}
-                  role="radio"
-                  title={value === "system" ? "Match the device setting" : `${label} theme`}
-                  type="button"
-                  onClick={() => onThemeChange(value)}
-                >
-                  <Icon aria-hidden="true" size={15} />
-                  {label}
-                </button>
-              ))}
-            </div>
-          </div>
-
           <div className="account-menu-section account-status">
             <p className={`status-dot is-${status}`}>
               <span aria-hidden="true" />
@@ -110,6 +81,21 @@ export default function AccountMenu({
             </p>
             {info ? <p className="account-model">Answers written by {info.answer_model}</p> : null}
           </div>
+
+          {onOpenSettings ? (
+            <button
+              className="account-menu-item"
+              role="menuitem"
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                onOpenSettings();
+              }}
+            >
+              <Settings aria-hidden="true" size={16} />
+              Settings
+            </button>
+          ) : null}
 
           {onSignOut ? (
             <button className="account-menu-item" role="menuitem" type="button" onClick={onSignOut}>

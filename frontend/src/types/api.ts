@@ -165,3 +165,57 @@ export interface BootstrapData {
   conversations: ConversationSummary[] | null;
   documents: DocumentRecord[] | null;
 }
+
+// -------------------------------------------------------------- settings
+
+export type SettingGroup = "answers" | "search" | "documents" | "accounts";
+export type SettingValue = string | number | boolean;
+
+/** One setting an administrator can change, from GET /admin/settings. */
+export interface SettingField {
+  key: string;
+  group: SettingGroup;
+  type: "bool" | "int" | "float" | "choice";
+  label: string;
+  help: string;
+  unit?: string;
+  min?: number;
+  max?: number;
+  step?: number;
+  choices?: Array<{ value: string; label: string }>;
+  value: SettingValue;
+  default: SettingValue;
+  changed: boolean;
+  updated_at: string | null;
+  updated_by: string | null;
+}
+
+export interface AdminOverview {
+  documents: number;
+  documents_ready: number;
+  sections: number;
+  conversations: number;
+  questions: number;
+  users: number;
+  models: {
+    gemini: string | null;
+    gemini_lite: string | null;
+    groq: string | null;
+    embedding: string;
+    reranker: string;
+  };
+  auth_enabled: boolean;
+}
+
+export interface FeedbackSummary {
+  helpful: number;
+  not_helpful: number;
+  recent_not_helpful: Array<{
+    message_id: string;
+    conversation_id: string;
+    question: string | null;
+    answer: string;
+    feedback: string | null;
+    created_at: string;
+  }>;
+}

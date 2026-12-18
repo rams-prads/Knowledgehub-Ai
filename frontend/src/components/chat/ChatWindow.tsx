@@ -114,6 +114,8 @@ export default function ChatWindow({
     let cancelled = false;
 
     if (loadAttempt > 0) {
+      // A retry shows the loading state again before it asks.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setIsLoading(true);
       setError(null);
       setLoadFailed(false);

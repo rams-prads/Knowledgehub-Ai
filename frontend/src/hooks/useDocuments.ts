@@ -85,6 +85,8 @@ export function useDocuments() {
   const startup = useStartup();
   useEffect(() => {
     const loaded = startup.data?.documents;
+    // Copies the shared start-up answer into this hook's own list.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     if (loaded) setDocuments(loaded);
   }, [startup.data]);
 

@@ -5,8 +5,7 @@
  * you can act on and for the provisions themselves, so the page stays calm
  * and the eye goes to the answer. A thin line of IPU gold marks quoted law.
  *
- * Light is the default. Dark applies only when someone picks it (or picks
- * "match device"), via data-theme on <html>; see index.html and useTheme.
+ * The app has one look: light.
  */
 :root {
   color-scheme: light;
@@ -78,51 +77,6 @@
   --side-w: 272px;
   --side-rail: 60px;
   --column: 768px;
-}
-
-:root[data-theme="dark"] {
-  color-scheme: dark;
-
-  --bg: #0f1420;
-  --side: #0b0f19;
-  --surface: #161c2a;
-  --surface-2: #1a2131;
-  --hover: #1e2637;
-  --press: #262f43;
-  --line: #252d3e;
-  --line-strong: #344057;
-
-  --text: #e8ecf3;
-  --text-2: #b3bccb;
-  --text-3: #8d98ab;
-  --text-4: #66718a;
-
-  --navy: #4a6fb5;
-  --navy-hover: #5a7fc4;
-  --navy-text: #9db7ea;
-  --navy-soft: #1b2539;
-  --navy-soft-2: #24314b;
-  --navy-ring: rgba(122, 156, 220, 0.35);
-  --on-navy: #ffffff;
-
-  --gold: #d4a84a;
-  --gold-soft: #2a2416;
-
-  --ok: #4fc58a;
-  --ok-soft: #13271e;
-  --warn: #f0a84c;
-  --warn-soft: #2b2112;
-  --bad: #f2877e;
-  --bad-soft: #2f1717;
-
-  --bubble: #1e2637;
-  --quote-bg: #141a27;
-
-  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.3);
-  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.35);
-  --shadow-md: 0 4px 14px -2px rgba(0, 0, 0, 0.45);
-  --shadow-lg: 0 18px 44px -8px rgba(0, 0, 0, 0.6);
-  --shadow-composer: 0 8px 26px -6px rgba(0, 0, 0, 0.5);
 }
 
 *,

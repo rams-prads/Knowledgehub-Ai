@@ -2,20 +2,20 @@ import { Library, Menu, PanelLeft, Plus, SquarePen } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { useSession } from "./components/auth/session";
-import { preloadIpuLoader } from "./components/common/IpuLoader";
+import { preloadIpuLoader } from "./components/common/loaderMedia";
 import AccountMenu from "./components/chat/AccountMenu";
 import ChatWindow from "./components/chat/ChatWindow";
 import ConversationList from "./components/chat/ConversationList";
+import SettingsPanel from "./components/settings/SettingsPanel";
 import UploadPanel from "./components/upload/UploadPanel";
 import { useConversations } from "./hooks/useConversations";
 import { useDocuments } from "./hooks/useDocuments";
-import { useTheme } from "./hooks/useTheme";
 import { readCurrentChat, saveCurrentChat } from "./services/currentChat";
 import { useStartup } from "./services/startup";
 import type { RetrievalScope, ServerInfo } from "./types/api";
 import "./App.css";
 
-type View = "ask" | "library";
+type View = "ask" | "library" | "settings";
 export type BackendStatus = "checking" | "healthy" | "offline";
 
 const scopeStorageKey = "knowledgehub.retrievalScope";
@@ -23,13 +23,16 @@ const collapsedStorageKey = "knowledgehub.sidebarCollapsed";
 
 export default function App() {
   const session = useSession();
-  const { theme, setTheme } = useTheme();
   const [view, setView] = useState<View>("ask");
   const { documents, sessionDocuments, addDocument, replaceDocument, removeDocument } = useDocuments();
   const history = useConversations();
   // Server info and whether it answers come with the opening request.
   const startup = useStartup();
-  const info: ServerInfo | null = startup.data?.info ?? null;
+  // Info saved on the Settings page wins until the next start-up answer.
+  const [savedInfo, setSavedInfo] = useState<{ info: ServerInfo; at: number } | null>(null);
+  const info: ServerInfo | null =
+    savedInfo && savedInfo.at > startup.receivedAt ? savedInfo.info : (startup.data?.info ?? null);
+  const isAdmin = session.canManage;
   const backendStatus: BackendStatus = startup.reachable ? "healthy" : "offline";
   // Per tab: a reload keeps the chat, a new tab opens a new one.
   const [conversationId, setConversationId] = useState<string | null>(readCurrentChat);
@@ -178,10 +181,9 @@ export default function App() {
             info={info}
             role={session.user ? session.user.role : null}
             status={backendStatus}
-            theme={theme}
             userName={userName}
+            onOpenSettings={isAdmin ? () => go("settings") : undefined}
             onSignOut={session.user ? () => void session.signOut() : undefined}
-            onThemeChange={setTheme}
           />
         </div>
       </>
@@ -196,7 +198,9 @@ export default function App() {
         <button aria-label="Open menu" className="icon-btn" type="button" onClick={() => setMenuOpen(true)}>
           <Menu size={20} />
         </button>
-        <span className="topbar-title">{view === "library" ? "Library" : "Knowledge Hub"}</span>
+        <span className="topbar-title">
+          {view === "library" ? "Library" : view === "settings" ? "Settings" : "Knowledge Hub"}
+        </span>
         <button
           aria-label="New chat"
           className="icon-btn"
@@ -251,6 +255,16 @@ export default function App() {
             onSelectDocument={askAbout}
           />
         </div>
+
+        {isAdmin && view === "settings" ? (
+          <div className="view">
+            <SettingsPanel
+              authEnabled={session.authEnabled}
+              user={session.user}
+              onInfoChanged={(next) => setSavedInfo({ info: next, at: Date.now() })}
+            />
+          </div>
+        ) : null}
       </main>
 
       {menuOpen ? (
