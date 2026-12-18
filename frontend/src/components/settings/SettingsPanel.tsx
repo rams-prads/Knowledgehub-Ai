@@ -227,7 +227,7 @@ export default function SettingsPanel({ user, authEnabled, onInfoChanged, onClos
   function pick(id: SectionId) {
     setActive(id);
     setQuery("");
-    paneRef.current?.scrollTo({ top: 0 });
+    paneRef.current?.scrollTo?.({ top: 0 });
   }
 
   const anyChanged = fields?.some((field) => field.changed) ?? false;
