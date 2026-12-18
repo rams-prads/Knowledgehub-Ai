@@ -272,7 +272,13 @@ export default function ChatWindow({
       );
     } catch (streamError) {
       if (controller.signal.aborted) {
-        // Stopped by the user: keep what arrived.
+        // Stopped by the user: keep what arrived, but drop an answer that
+        // never got any text so no empty bubble is left behind.
+        if (!streamedAny) {
+          setMessages((current) =>
+            current.filter((item) => item.id !== assistantId || item.content.trim().length > 0),
+          );
+        }
       } else if (streamedAny) {
         setError("The answer was interrupted. Ask again to get the full answer.");
       } else if (reachedServer) {

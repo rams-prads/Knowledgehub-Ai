@@ -286,6 +286,12 @@
 
 /* ------------------------------------------------------------ shell */
 
+/* The app shell owns all scrolling, so the page itself never grows a
+   scrollbar that would nudge the layout sideways. */
+body:has(.shell) {
+  overflow: hidden;
+}
+
 .shell {
   display: grid;
   grid-template-columns: var(--side-w) minmax(0, 1fr);
@@ -1066,6 +1072,7 @@
   min-height: 0;
   flex: 1;
   overflow-y: auto;
+  scrollbar-gutter: stable both-edges;
   -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 14px);
   mask-image: linear-gradient(to bottom, transparent 0, #000 14px);
   scroll-padding-bottom: 24px;
@@ -2149,6 +2156,7 @@
 
 .viewer-passage {
   margin: 0 0 14px;
+  scroll-margin-top: 12px;
 }
 
 .viewer-passage p {
@@ -2242,9 +2250,11 @@
 /* ------------------------------------------------------------ library */
 
 .library {
+  --library-pad-bottom: 72px;
   height: 100%;
-  padding: 44px max(32px, calc((100% - 920px) / 2)) 72px;
+  padding: 44px max(32px, calc((100% - 920px) / 2)) var(--library-pad-bottom);
   overflow-y: auto;
+  scrollbar-gutter: stable;
 }
 
 .library-head {
@@ -3166,7 +3176,8 @@
   }
 
   .library {
-    padding: 28px 16px 56px;
+    --library-pad-bottom: 56px;
+    padding: 28px 16px var(--library-pad-bottom);
   }
 
   .library-head {
@@ -3803,8 +3814,10 @@
 }
 
 .settings-bar {
+  /* Sticky offsets count from inside the library's bottom padding, so a
+     negative offset sets the bar 18px above the window's bottom edge. */
   position: sticky;
-  bottom: 18px;
+  bottom: calc(18px - var(--library-pad-bottom, 72px));
   z-index: 5;
   display: flex;
   align-items: center;
