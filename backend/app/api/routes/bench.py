@@ -399,7 +399,7 @@ def ask(
     item = None
 
     if id:
-        item = load_questions().get(id)
+        item = {**load_questions(), **{q["id"]: q for q in hindi_questions()}}.get(id)
 
         if item is None:
             raise HTTPException(status_code=404, detail=f"No test question {id}")
