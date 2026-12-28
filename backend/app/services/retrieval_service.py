@@ -137,7 +137,7 @@ class RetrievalService:
             self.embedding.model
             mark = timer.add("embed model load", mark)
 
-        embeddings = self.embedding.embed_queries(queries)
+        embeddings = self._embed_queries(queries)
         primary = embeddings[0]
         mark = timer.add("embed queries", mark)
         timer.note("search_phrasings", len(queries))
@@ -275,7 +275,7 @@ class RetrievalService:
             seen = {hit.chunk.id for hit in pool}
             legs = [
                 self._vector_candidates(db, emb, primary, scope)
-                for emb in self.embedding.embed_queries(again)
+                for emb in self._embed_queries(again)
             ]
 
             if index is not None:
@@ -450,6 +450,15 @@ class RetrievalService:
         found = {chunk.id: Hit(chunk, 1 - float(distance)) for chunk, distance in rows}
 
         return [found[i] for i in ids if i in found]
+
+    def _embed_queries(self, texts: list[str]) -> list[list[float]]:
+
+        trial = trial_library.active()
+
+        if trial is not None and trial.embedder is not None:
+            return trial.embedder.embed_queries(texts)
+
+        return self.embedding.embed_queries(texts)
 
     def whole(self, db, names: list[str], document_ids: list[str] | None = None) -> tuple[list, list[Hit]]:
         """Every passage of the named instruments, in order, for an

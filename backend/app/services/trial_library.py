@@ -52,8 +52,11 @@ def passage_label(index: LibraryIndex | None, chunk_id: str, applies_chars: int 
 
 class TrialLibrary:
 
-    def __init__(self, passages: list[dict], vectors: np.ndarray, scoped: set[str] | None = None):
+    def __init__(self, passages: list[dict], vectors: np.ndarray, embedder=None):
 
+        # What turns a question into a vector when it is not the app's own
+        # search model.
+        self.embedder = embedder
         documents = {}
         self.chunks = []
 
@@ -127,7 +130,16 @@ def active() -> TrialLibrary | None:
                 raise ValueError(f"No trial index called {name}. There are: {', '.join(available()) or 'none'}.")
 
             passages = json.loads((FOLDER / f"{name}.json").read_text(encoding="utf-8"))
-            _loaded[name] = TrialLibrary(passages, np.load(FOLDER / f"{name}.npy"))
+            questions = FOLDER / f"{name}.questions.json"
+            embedder = None
+
+            if questions.exists():
+                from app.services.gemini_embedding import GeminiEmbedder
+
+                embedder = GeminiEmbedder()
+                embedder.known = json.loads(questions.read_text(encoding="utf-8"))
+
+            _loaded[name] = TrialLibrary(passages, np.load(FOLDER / f"{name}.npy"), embedder)
             logger.info("Trial index %s loaded: %s passages", name, len(passages))
 
         return _loaded[name]
