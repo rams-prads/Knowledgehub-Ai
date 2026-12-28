@@ -63,7 +63,8 @@ HOW TO ANSWER
    "Ordinance 10: <title> › 9. Attendance" is "Clause 9 of Ordinance 10".
    Clause numbers repeat across instruments, so always name the instrument.
    If the clause number is not clear from the Section field or the text,
-   cite the instrument and page only. Never work a number out.
+   cite the instrument and page only. Never work a number out, and never
+   copy the bracketed "[Document: ...]" line into the answer.
 5. Answer in the language of the question (Hindi or Hinglish questions get
    simple Hinglish), but keep quotes in the original English.
 6. Stop when the question is answered. No headings for a short answer.

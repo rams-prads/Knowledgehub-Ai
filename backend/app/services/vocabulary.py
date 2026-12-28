@@ -42,7 +42,7 @@ GLOSSARY: list[tuple[str, str]] = [
     (r"\b(degree ceremony|graduation)\b", "convocation conferment of degrees"),
     # -------------------------------------------------------------- leave
     (r"\b(leave|leaves|chh?utt?i|day off|time off)\b", "leave of absence leave rules"),
-    (r"\b(maternity|pregnan\w*|child ?care)\b", "maternity leave child care leave"),
+    (r"\b(maternity|pregnan\w*|child ?care)\b", "maternity leave child care leave maternity benefits women employee"),
     # -------------------------------------------------------------- staff
     (r"\b(salary|salaries|pay|tankhwah|stipend)\b", "emoluments scale of pay allowances"),
     (r"\b(fired?|sack\w*|terminat\w*|dismiss\w*)\b", "removal of employees dismissal termination of service"),

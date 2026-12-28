@@ -16,11 +16,11 @@ class Settings(BaseSettings):
     # rate-limited, out of free quota, or unavailable. Free-tier quotas are
     # per model, so a fallback chain keeps answers coming on a busy day.
     GEMINI_MODEL: str = "gemini-3.6-flash"
-    GEMINI_FALLBACK_MODELS: str = "gemini-3.1-flash-lite,gemini-3.5-flash-lite"
+    GEMINI_FALLBACK_MODELS: str = "gemini-3.5-flash-lite,gemini-3.1-flash-lite"
     # Small, fast model for query rewriting (one cheap call per question).
-    GEMINI_FAST_MODEL: str = "gemini-3.1-flash-lite"
+    GEMINI_FAST_MODEL: str = "gemini-3.5-flash-lite"
     # Asked when the fast model is slow, busy or out of its own free quota.
-    GEMINI_FAST_BACKUP_MODELS: str = "gemini-3.5-flash-lite"
+    GEMINI_FAST_BACKUP_MODELS: str = "gemini-3.1-flash-lite"
     # Unset = the model's own default (recommended for Gemini 3 models).
     GEMINI_TEMPERATURE: float | None = None
     LLM_MAX_RETRIES: int = 2
