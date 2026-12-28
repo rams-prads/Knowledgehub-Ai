@@ -25,10 +25,12 @@ reach every stage.
 
 import json
 import re
+import threading
 import time
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Query
+from fastapi.responses import StreamingResponse
 
 from app.core import tuning
 from app.core.timing import clock
@@ -120,42 +122,47 @@ def questions():
 BATCH_SECONDS = 235
 
 
-@router.get("/batch")
-def batch(
-    ids: str = Query(max_length=600),
-    pause: float = Query(default=2.0, ge=0, le=30),
-    chars: int = Query(default=900, ge=100, le=6000),
-    chain: str | None = None,
-    picker: str | None = None,
-    top_k: int | None = Query(default=None, ge=1, le=20),
-):
-    """Several test questions one after the other, each cut down to what a
-    person needs to judge the answer:
+class BatchRun:
+    """One batch, worked through in its own thread. Browsers can send the
+    same request twice, and every question costs free quota, so requests
+    for the same batch share one run."""
 
-        /api/bench/batch?ids=e01,e02,e03
+    def __init__(self, wanted: list[str], pause: float, options: dict):
 
-    Questions whose id starts with d run in dispute mode. pause spaces them
-    out for the free per-minute limits. Any left when time runs out are
-    listed in "left"."""
+        self.wanted = wanted
+        self.pause = pause
+        self.options = options
+        self.rows: list[dict] = []
+        self.started = clock()
+        self.finished = False
+        threading.Thread(target=self._work, daemon=True).start()
 
-    started = clock()
-    wanted = [i.strip() for i in ids.split(",") if i.strip()]
-    rows = []
+    def _work(self):
 
-    while wanted and clock() - started < BATCH_SECONDS:
+        try:
+            while self.wanted and clock() - self.started < BATCH_SECONDS:
 
-        name = wanted.pop(0)
+                if self.rows:
+                    time.sleep(self.pause)
 
-        if rows:
-            time.sleep(pause)
+                self.rows.append(self._row(self.wanted.pop(0)))
 
-        full = ask(
-            id=name, q=None, chain=chain, picker=picker, top_k=top_k,
-            thinking=None, rewrite=None, rerank=None, pool=None,
-            mode="dispute" if name.startswith("d") else "answer", full=True,
-        )
+        finally:
+            self.finished = True
+
+    def _row(self, name: str) -> dict:
+
+        try:
+            full = ask(
+                id=name, q=None, thinking=None, rewrite=None, rerank=None, pool=None,
+                mode="dispute" if name.startswith("d") else "answer", full=True, **self.options,
+            )
+        except Exception as error:
+            return {"id": name, "error": str(error)[:300]}
+
         server = full["server"] or {}
-        rows.append({
+
+        return {
             "id": name,
             "q": full["question"],
             "s": round(full["total_ms"] / 1000, 1),
@@ -165,6 +172,7 @@ def batch(
             "kind": server.get("kind"),
             "verdict": server.get("verdict"),
             "again": server.get("searched_again"),
+            "stages": {k: v for k, v in (server.get("stages_ms") or {}).items() if v >= 300},
             "failed": [
                 f"{e['event']}: {e['error'][:90]}" for e in server.get("events", []) if e.get("error")
             ],
@@ -172,10 +180,68 @@ def batch(
             "check": full.get("check") and {k: v for k, v in full["check"].items() if k != "phrases_found"},
             "quotes": full["quotes"],
             "read": full["read"],
-            "answer": full["answer"][:chars],
-        })
+            "answer": full["answer"],
+        }
 
-    return {"rows": rows, "left": wanted, "total_s": round(clock() - started)}
+
+_runs: dict[tuple, BatchRun] = {}
+_runs_lock = threading.Lock()
+
+
+@router.get("/batch")
+def batch(
+    ids: str = Query(max_length=600),
+    pause: float = Query(default=2.0, ge=0, le=60),
+    chars: int = Query(default=1500, ge=100, le=9000),
+    chain: str | None = None,
+    picker: str | None = None,
+    top_k: int | None = Query(default=None, ge=1, le=20),
+    again: int = 0,
+):
+    """Several test questions one after the other, each cut down to what a
+    person needs to judge the answer, one JSON line per question as it is
+    answered:
+
+        /api/bench/batch?ids=e01,e02,e03
+
+    Questions whose id starts with d run in dispute mode. pause spaces them
+    out for the free per-minute limits. Any left when time runs out are
+    listed on the last line. Asking for the same batch again shows the same
+    results; add again=1, again=2 ... to run it afresh."""
+
+    wanted = [i.strip() for i in ids.split(",") if i.strip()]
+    options = {"chain": chain, "picker": picker, "top_k": top_k}
+    key = (tuple(wanted), chain, picker, top_k, again)
+
+    with _runs_lock:
+
+        run = _runs.get(key)
+
+        if run is None:
+            run = _runs[key] = BatchRun(list(wanted), pause, options)
+
+    def lines():
+
+        sent = 0
+
+        while True:
+
+            finished = run.finished
+
+            while sent < len(run.rows):
+                row = dict(run.rows[sent])
+                row["answer"] = (row.get("answer") or "")[:chars]
+                yield json.dumps(row, ensure_ascii=False) + "\n"
+                sent += 1
+
+            if finished:
+                break
+
+            time.sleep(0.5)
+
+        yield json.dumps({"left": run.wanted, "batch": "finished", "total_s": round(clock() - run.started)}) + "\n"
+
+    return StreamingResponse(lines(), media_type="text/plain; charset=utf-8")
 
 
 @router.get("/ask")
