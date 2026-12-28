@@ -92,7 +92,7 @@ def not_found_answer(result: RetrievalResult, plan: QueryPlan, filenames: list[s
     list the nearest passages: when nothing answers, those are unrelated."""
 
     looked_for = [plan.standalone.strip().rstrip("?.! "), *result.searched_again]
-    phrases = ", ".join(f"“{phrase}”" for phrase in dict.fromkeys(p for p in looked_for if p))
+    phrases = ", ".join(f"“{phrase}”" for phrase in list(dict.fromkeys(p for p in looked_for if p))[:3])
     lines = [NO_CONTEXT_ANSWER]
 
     if filenames:

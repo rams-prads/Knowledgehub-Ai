@@ -119,7 +119,7 @@ def register_text(index: LibraryIndex, allowed: set[str] | None = None, filename
     return "\n".join(lines)
 
 
-def instrument_notes(index: LibraryIndex | None, chunks, limit: int = 10) -> str:
+def instrument_notes(index: LibraryIndex | None, chunks, limit: int = 10, applies_chars: int = 260) -> str:
     """What each instrument behind these passages is and who it covers.
     Headings are cut short when a document is indexed, so without this the
     model cannot tell the ordinance for B.H.M.S. from the one for B.Tech."""
@@ -127,9 +127,8 @@ def instrument_notes(index: LibraryIndex | None, chunks, limit: int = 10) -> str
     if index is None:
         return ""
 
+    known = index.instrument_of
     wanted: dict[tuple, Instrument] = {}
-    known = {entry.id: entry.instrument for entry in index.entries}
-
     for chunk in chunks:
 
         key = known.get(chunk.id)
@@ -150,7 +149,7 @@ def instrument_notes(index: LibraryIndex | None, chunks, limit: int = 10) -> str
 
         if item.applies:
             applies = re.sub(r"^this ordinance shall apply to\s*", "", item.applies, flags=re.IGNORECASE)
-            line += f" Applies to {cut_at_sentence(applies, 260)}."
+            line += f" Applies to {cut_at_sentence(applies, applies_chars)}."
 
         lines.append(line)
 

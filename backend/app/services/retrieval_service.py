@@ -31,6 +31,7 @@ from app.core.timing import Timer, clock
 from app.models.chunk import Chunk
 from app.services import library_index
 from app.services.embedding_service import EmbeddingService
+from app.services.overview_service import instrument_notes
 from app.services.passage_picker import PassagePicker
 from app.services.query_service import QueryPlan
 from app.services.reranker_service import RerankerService
@@ -45,6 +46,9 @@ REFERENCE_RE = re.compile(
 WORD_RE = re.compile(r"[A-Za-z0-9]+")
 
 logger = logging.getLogger(__name__)
+
+# Passages to read at least, by the picker's verdict.
+TOP_UP_TO = {"answered": 3, "partly": 5}
 
 
 @dataclass
@@ -179,6 +183,8 @@ class RetrievalService:
                     result.hits = self._expand_with_neighbors(db, result.hits)
                     timer.add("neighbour chunks", mark)
 
+                result.hits = self._top_up(result.hits, pool, result.verdict, top_k)
+
                 return result
 
         reranked = False
@@ -250,7 +256,7 @@ class RetrievalService:
         the words it suggests and let it choose again."""
 
         mark = clock()
-        first = self.picker.pick(plan, [hit.chunk for hit in pool], top_k, timer)
+        first = self._look(plan, pool, top_k, index, timer)
         mark = timer.add("pick passages", mark)
         timer.note("picker_pool", len(pool))
         chosen = [pool[i] for i in first.picks]
@@ -280,7 +286,7 @@ class RetrievalService:
             if fresh:
 
                 try:
-                    second = self.picker.pick(plan, [hit.chunk for hit in second_pool], top_k, timer)
+                    second = self._look(plan, second_pool, top_k, index, timer)
 
                 except Exception as error:  # keep what the first look gave
                     logger.warning("Second look failed: %s", error)
@@ -306,6 +312,30 @@ class RetrievalService:
             verdict=verdict,
             searched_again=again,
         )
+
+    def _look(self, plan, pool, top_k, index, timer):
+
+        chunks = [hit.chunk for hit in pool]
+
+        return self.picker.pick(
+            plan, chunks, top_k, timer, notes=instrument_notes(index, chunks, limit=24, applies_chars=110)
+        )
+
+    @staticmethod
+    def _top_up(hits: list[Hit], pool: list[Hit], verdict: str | None, top_k: int) -> list[Hit]:
+        """A few of the search's own best besides the picks, in case the
+        picker missed the rule. They are read alongside and not listed as
+        sources."""
+
+        if not hits:
+            return hits
+
+        seen = {hit.chunk.id for hit in hits}
+        picked = sum(1 for hit in hits if not hit.is_neighbor)
+        wanted = min(TOP_UP_TO.get(verdict, 0), top_k) - picked
+        extra = [hit for hit in pool if hit.chunk.id not in seen][: max(wanted, 0)]
+
+        return hits + [Hit(hit.chunk, hit.similarity, hit.score, is_neighbor=True) for hit in extra]
 
     # ------------------------------------------------- the library index
 

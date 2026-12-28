@@ -159,6 +159,8 @@ class LibraryIndex:
         self.entries = sorted(entries, key=lambda e: (e.document_id, e.chunk_index))
         self.instruments: dict[tuple, Instrument] = {}
         self._register()
+        # Passage id → the instrument it belongs to.
+        self.instrument_of = {e.id: e.instrument for e in self.entries if e.instrument}
         self._build()
 
     # ----------------------------------------------------------- building

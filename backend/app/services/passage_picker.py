@@ -31,7 +31,7 @@ PICK_PROMPT = """You choose which passages of a university's rule documents shou
 to answer a question. You do not answer it.
 
 QUESTION: {question}
-{asked}
+{asked}{notes}
 PASSAGES (number, then document heading and page, then text):
 
 {passages}
@@ -43,9 +43,13 @@ Return JSON with:
   by shared words.
   * Mind who a rule is for. A question about students is not answered by a
     rule for employees or teachers, and the other way round. If the
-    question does not say who, pick the main rule for each group.
-  * Many ordinances repeat the same clause for different programmes. If the
-    question names a programme, pick the ordinance that covers it. If it
+    question does not say who (students or staff, permanent or contract
+    teachers), pick the main rule for each group.
+  * Many ordinances repeat the same clause for different programmes; the
+    list of instruments above says which. If the question names a
+    programme, pick the ordinance that covers it, never one for another
+    programme. An ordinance for all Bachelor's and Master's degrees covers
+    every degree without an ordinance of its own. If the question
     names none, pick the general ordinances (all Bachelor's and Master's
     degrees) first, then one or two that differ. B.Tech, BBA, BCA, MBA, MCA
     and most other degrees run by semester, so where the same rule stands in
@@ -99,8 +103,9 @@ class PassagePicker:
 
         return self._llm
 
-    def pick(self, plan, chunks: list, limit: int, timer: Timer | None = None) -> Picked:
-        """Raises when no model could be reached; the caller then falls
+    def pick(self, plan, chunks: list, limit: int, timer: Timer | None = None, notes: str = "") -> Picked:
+        """notes says what each instrument in the passages is and who it
+        covers. Raises when no model could be reached; the caller then falls
         back on the reranker."""
 
         asked = (
@@ -111,6 +116,7 @@ class PassagePicker:
             PICK_PROMPT.format(
                 question=plan.standalone,
                 asked=asked,
+                notes=f"\nINSTRUMENTS THE PASSAGES COME FROM:\n{notes}\n" if notes else "",
                 passages="\n\n".join(passage_line(n, chunk) for n, chunk in enumerate(chunks, start=1)),
                 limit=limit,
             ),

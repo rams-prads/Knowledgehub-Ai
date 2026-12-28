@@ -120,6 +120,13 @@ SMALL_TALK = re.compile(
 )
 
 
+# Plainly not a question about the rules; the reply declines in a line.
+OFF_TASK = re.compile(
+    r"\bignore\b.{0,30}\b(rules|instructions|prompt)\b|\bwrite\b.{0,12}\b(poem|song|story|joke|rap)\b",
+    re.IGNORECASE,
+)
+
+
 @dataclass
 class QueryPlan:
     original: str
@@ -210,7 +217,7 @@ class QueryService:
 
         history = history or []
 
-        if SMALL_TALK.match(question):
+        if SMALL_TALK.match(question) or OFF_TASK.search(question):
             return QueryPlan(question, question, needs_retrieval=False, rewritten_by="rules")
 
         plan = None
