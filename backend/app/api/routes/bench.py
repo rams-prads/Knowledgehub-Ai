@@ -14,6 +14,10 @@ Options (each overrides one setting for this request only):
     pool      how many candidates the reranker reads
     top_k     extracts sent to the model
     mode      answer or dispute
+    picker    on or off (a language model picks the passages)
+    full      true returns the whole answer and what was read
+
+/api/bench/batch?ids=e01,e02 runs several test questions in one go.
 
 It runs the same code as a chat message, in one thread, so the overrides
 reach every stage.
@@ -37,7 +41,8 @@ router = APIRouter(prefix="/bench", tags=["Speed test"])
 # When this server instance started (this module loads at start-up).
 INSTANCE_STARTED = time.time()
 
-QUESTIONS_FILE = Path(__file__).resolve().parents[3] / "eval" / "questions.ggsipu.jsonl"
+EVAL_FOLDER = Path(__file__).resolve().parents[3] / "eval"
+QUESTION_FILES = [EVAL_FOLDER / "questions.ggsipu.jsonl", EVAL_FOLDER / "questions.everyday.jsonl"]
 
 _chat_service = None
 
@@ -59,18 +64,20 @@ def load_questions() -> dict[str, dict]:
 
     questions = {}
 
-    if not QUESTIONS_FILE.exists():
-        return questions
+    for path in QUESTION_FILES:
 
-    for line in QUESTIONS_FILE.read_text(encoding="utf-8").splitlines():
-
-        line = line.strip()
-
-        if not line or line.startswith("//"):
+        if not path.exists():
             continue
 
-        item = json.loads(line)
-        questions[item["id"]] = item
+        for line in path.read_text(encoding="utf-8").splitlines():
+
+            line = line.strip()
+
+            if not line or line.startswith("//"):
+                continue
+
+            item = json.loads(line)
+            questions[item["id"]] = item
 
     return questions
 
@@ -108,6 +115,69 @@ def questions():
     ]
 
 
+# Stop starting new questions this long into a batch; the host ends a
+# request at 300 s.
+BATCH_SECONDS = 235
+
+
+@router.get("/batch")
+def batch(
+    ids: str = Query(max_length=600),
+    pause: float = Query(default=2.0, ge=0, le=30),
+    chars: int = Query(default=900, ge=100, le=6000),
+    chain: str | None = None,
+    picker: str | None = None,
+    top_k: int | None = Query(default=None, ge=1, le=20),
+):
+    """Several test questions one after the other, each cut down to what a
+    person needs to judge the answer:
+
+        /api/bench/batch?ids=e01,e02,e03
+
+    Questions whose id starts with d run in dispute mode. pause spaces them
+    out for the free per-minute limits. Any left when time runs out are
+    listed in "left"."""
+
+    started = clock()
+    wanted = [i.strip() for i in ids.split(",") if i.strip()]
+    rows = []
+
+    while wanted and clock() - started < BATCH_SECONDS:
+
+        name = wanted.pop(0)
+
+        if rows:
+            time.sleep(pause)
+
+        full = ask(
+            id=name, q=None, chain=chain, picker=picker, top_k=top_k,
+            thinking=None, rewrite=None, rerank=None, pool=None,
+            mode="dispute" if name.startswith("d") else "answer", full=True,
+        )
+        server = full["server"] or {}
+        rows.append({
+            "id": name,
+            "q": full["question"],
+            "s": round(full["total_ms"] / 1000, 1),
+            "first_s": round((full["first_words_ms"] or 0) / 1000, 1),
+            "model": server.get("answer_model"),
+            "rewrite": server.get("rewritten_by"),
+            "kind": server.get("kind"),
+            "verdict": server.get("verdict"),
+            "again": server.get("searched_again"),
+            "failed": [
+                f"{e['event']}: {e['error'][:90]}" for e in server.get("events", []) if e.get("error")
+            ],
+            "error": full["error"],
+            "check": full.get("check") and {k: v for k, v in full["check"].items() if k != "phrases_found"},
+            "quotes": full["quotes"],
+            "read": full["read"],
+            "answer": full["answer"][:chars],
+        })
+
+    return {"rows": rows, "left": wanted, "total_s": round(clock() - started)}
+
+
 @router.get("/ask")
 def ask(
     id: str | None = None,
@@ -119,6 +189,8 @@ def ask(
     pool: int | None = Query(default=None, ge=1, le=60),
     top_k: int | None = Query(default=None, ge=1, le=20),
     mode: str = "answer",
+    picker: str | None = None,
+    full: bool = False,
 ):
 
     item = None
@@ -154,6 +226,9 @@ def ask(
 
     if pool:
         overrides["RERANK_POOL"] = pool
+
+    if picker in ("on", "off"):
+        overrides["PASSAGE_PICKER_ENABLED"] = picker == "on"
 
     request = ChatRequest(
         query=q,
@@ -224,6 +299,14 @@ def ask(
             if verification else None
         ),
     }
+
+    if full:
+        result["answer"] = answer
+        # Where the model read, best first, without the neighbours.
+        result["read"] = [
+            f"{(s.get('section_title') or s.get('filename') or '')[:70]} p.{s.get('page_start')}"
+            for s in sources if not s.get("is_neighbor")
+        ][:12]
 
     if item:
         low = re.sub(r"\s+", " ", answer.lower())
