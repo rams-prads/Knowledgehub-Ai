@@ -47,7 +47,10 @@ Return JSON with:
   * Many ordinances repeat the same clause for different programmes. If the
     question names a programme, pick the ordinance that covers it. If it
     names none, pick the general ordinances (all Bachelor's and Master's
-    degrees, annual and semester system) first, then one or two that differ.
+    degrees) first, then one or two that differ. B.Tech, BBA, BCA, MBA, MCA
+    and most other degrees run by semester, so where the same rule stands in
+    a semester-system and an annual-system ordinance, pick the semester one
+    first and then the annual one.
   * Leave out passages that only mention the topic.
 - verdict: "answered" if the picks state the answer; "partly" if they
   answer some of it; "not_found" if no passage does.

@@ -419,7 +419,10 @@ class GeminiProvider:
 
             # Wait less for a stalled model while another can still be asked.
             if patience and model != models[-1]:
-                silence = min(patience, settings.GEMINI_FIRST_WORDS_SECONDS)
+                quick = "lite" in model
+                silence = min(patience, (
+                    settings.GEMINI_LITE_FIRST_WORDS_SECONDS if quick else settings.GEMINI_FIRST_WORDS_SECONDS
+                ))
             else:
                 silence = patience
 

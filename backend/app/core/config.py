@@ -35,6 +35,8 @@ class Settings(BaseSettings):
     # The same limit while another model is still waiting to be asked: there
     # is no point in waiting long for one that has stalled.
     GEMINI_FIRST_WORDS_SECONDS: int = 14
+    # Gemini's small models normally start within two seconds.
+    GEMINI_LITE_FIRST_WORDS_SECONDS: int = 8
     # A model that stalled and wrote nothing is asked last for this long, so
     # the next questions don't wait for it too (0 = always ask in order).
     MODEL_REST_SECONDS: int = 600
@@ -44,7 +46,7 @@ class Settings(BaseSettings):
     # The free tier sometimes sits on a request for many seconds. When a
     # helper call has not answered after this long, the next small model is
     # asked as well and the first reply wins.
-    FAST_CALL_HEDGE_SECONDS: float = 4
+    FAST_CALL_HEDGE_SECONDS: float = 2.5
     # Total seconds one question may spend waiting on Gemini across retries
     # and fallback models (0 = no limit). Set it below the host's request
     # limit (Vercel Hobby stops a request at 300 s) so the user gets a clear
