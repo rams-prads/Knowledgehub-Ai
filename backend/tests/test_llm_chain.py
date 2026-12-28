@@ -84,6 +84,8 @@ def chain(monkeypatch):
     monkeypatch.setattr(settings, "GEMINI_FALLBACK_MODELS", LITE)
     monkeypatch.setattr(settings, "GEMINI_FAST_MODEL", LITE)
 
+    monkeypatch.setattr(LLMService, "_resting", {})
+
     def build(gemini, groq):
         monkeypatch.setattr(LLMService, "_provider", FakeGemini(gemini))
         monkeypatch.setattr(LLMService, "_groq", FakeGroq(groq))
@@ -195,3 +197,29 @@ def test_gemini_main_leaves_time_for_groq(chain, monkeypatch):
 
     assert service.generate_answer("q", system="s") == "from groq"
     assert seen["groq"] - seen["main"] == pytest.approx(70, abs=1)
+
+
+def test_a_model_that_stalled_goes_last_for_a_while(chain, monkeypatch):
+
+    from app.services import llm_service
+
+    clock = {"now": 100.0}
+    monkeypatch.setattr(llm_service.time, "monotonic", lambda: clock["now"])
+    service = chain({MAIN: "busy", LITE: "ok"}, "ok")
+    asked = []
+
+    def stalls(prompt, models=None, **kwargs):
+        asked.append(models[0])
+        clock["now"] += 14
+        raise LLMUnavailableError("no words")
+        yield
+
+    monkeypatch.setattr(service.provider, "generate_stream", stalls)
+
+    assert stream(service) == ["groq"]
+    assert stream(service) == ["groq"]
+    assert asked == [MAIN]
+
+    clock["now"] += settings.MODEL_REST_SECONDS
+    assert stream(service) == ["groq"]
+    assert asked == [MAIN, MAIN]

@@ -35,6 +35,9 @@ class Settings(BaseSettings):
     # The same limit while another model is still waiting to be asked: there
     # is no point in waiting long for one that has stalled.
     GEMINI_FIRST_WORDS_SECONDS: int = 14
+    # A model that stalled and wrote nothing is asked last for this long, so
+    # the next questions don't wait for it too (0 = always ask in order).
+    MODEL_REST_SECONDS: int = 600
     # Most seconds a small helper call (rewriting the question, picking the
     # passages) may take across models before search goes on without it.
     QUERY_REWRITE_BUDGET_SECONDS: int = 12

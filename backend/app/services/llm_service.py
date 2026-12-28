@@ -38,6 +38,8 @@ NEXT_MODEL_ERRORS = (LLMUnavailableError, genai_errors.APIError, httpx.HTTPError
 # Seconds of the question's time budget kept back for Groq, so a slow
 # Gemini cannot use up all of it.
 GROQ_RESERVE_SECONDS = 70
+# A failure that took at least this long is a stall, not a refusal.
+SLOW_FAILURE_SECONDS = 5
 
 ALL_BUSY = (
     "Every AI model is busy or out of free quota right now. "
@@ -126,6 +128,28 @@ class LLMService:
 
         return stages or list(available.values())
 
+    # Models that kept someone waiting and wrote nothing: name → when they
+    # may go first again. Kept per server copy.
+    _resting: dict[str, float] = {}
+
+    def _rested(self, stages):
+        """The stages with any resting model moved to the end: on a day when
+        Gemini's main model stalls, only one question in a while pays for
+        finding that out."""
+
+        now = time.monotonic()
+        resting = [stage for stage in stages if LLMService._resting.get(stage[0], 0) > now]
+
+        return [stage for stage in stages if stage not in resting] + resting
+
+    @staticmethod
+    def _rest(name: str, started: float):
+        """Called when a model failed. One that refused at once costs
+        nothing to ask again; one that sat on the question does."""
+
+        if settings.MODEL_REST_SECONDS > 0 and time.monotonic() - started >= SLOW_FAILURE_SECONDS:
+            LLMService._resting[name] = time.monotonic() + settings.MODEL_REST_SECONDS
+
     @staticmethod
     def _give_up(configured: bool, last_error: Exception | None, not_configured: Exception | None):
 
@@ -143,6 +167,8 @@ class LLMService:
 
             if timer:
                 timer.event(f"{label}: trying {name}")
+
+            started = time.monotonic()
 
             try:
                 result = call(arguments)
@@ -165,6 +191,9 @@ class LLMService:
                 if timer:
                     timer.event(f"{label}: {name} failed", error=str(error)[:160])
 
+                if label == "answer":
+                    self._rest(name, started)
+
         self._give_up(configured, last_error, not_configured)
 
     # ---------------------------------------------------------------- API
@@ -179,7 +208,7 @@ class LLMService:
     ) -> str:
 
         return self._run(
-            self._stages("answer", compact),
+            self._rested(self._stages("answer", compact)),
             {"prompt": prompt, "system": system, "history": history},
             timer,
         )
@@ -197,10 +226,11 @@ class LLMService:
         last_error = not_configured = None
         configured = False
 
-        for name, call in self._stages("stream", compact):
+        for name, call in self._rested(self._stages("stream", compact)):
 
             produced = False
             first = True
+            started = time.monotonic()
 
             if timer:
                 timer.event(f"answer: trying {name}")
@@ -246,6 +276,8 @@ class LLMService:
                 # The next model writes the answer from the start.
                 if produced:
                     yield RESTART
+                else:
+                    self._rest(name, started)
 
         self._give_up(configured, last_error, not_configured)
 
