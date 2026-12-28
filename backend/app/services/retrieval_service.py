@@ -50,6 +50,12 @@ logger = logging.getLogger(__name__)
 # Passages to read at least, by the picker's verdict.
 TOP_UP_TO = {"answered": 3, "partly": 5}
 
+# When the picker finds nothing: passages of the first search it reads again
+# beside the second search's, and passages read from an instrument the
+# question names.
+SECOND_READING = 8
+NAMED_PASSAGES = 3
+
 
 @dataclass
 class Hit:
@@ -279,8 +285,11 @@ class RetrievalService:
                 ]
 
             fresh = [hit for hit in self._fuse(legs, 200) if hit.chunk.id not in seen]
-            # What was picked already stays in the running.
-            second_pool = chosen + fresh[: tuning.get("PICKER_POOL") - len(chosen)]
+            # What was picked already stays in the running; with nothing
+            # picked, the first search's best get a second reading.
+            kept = [] if chosen else pool[:SECOND_READING]
+            room = tuning.get("PICKER_POOL") - len(chosen) - len(kept)
+            second_pool = chosen + fresh[:room] + kept
             mark = timer.add("second search", mark)
 
             if fresh:
@@ -299,6 +308,16 @@ class RetrievalService:
 
                 timer.add("pick passages again", mark)
 
+        if not chosen and plan.named and index is not None:
+            # The question names the ordinance or statute, so its closest
+            # clauses are read before anyone says "not found". They also
+            # correct a question that has the rule wrong.
+            chosen = self._named(plan, pool, index, allowed)
+
+            if chosen:
+                verdict = "partly"
+                timer.note("read_named_instrument", len(chosen))
+
         timer.note("verdict", verdict)
 
         if again:
@@ -312,6 +331,17 @@ class RetrievalService:
             verdict=verdict,
             searched_again=again,
         )
+
+    @staticmethod
+    def _named(plan, pool, index, allowed) -> list[Hit]:
+        """The search's best passages inside the instruments the question names."""
+
+        keys = {
+            (item.document_id, item.kind, item.number)
+            for name in plan.named for item in index.find(name, allowed)
+        }
+
+        return [hit for hit in pool if index.instrument_of.get(hit.chunk.id) in keys][:NAMED_PASSAGES]
 
     def _look(self, plan, pool, top_k, index, timer):
 

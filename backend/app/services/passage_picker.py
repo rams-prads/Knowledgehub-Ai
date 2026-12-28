@@ -55,6 +55,10 @@ Return JSON with:
     and most other degrees run by semester, so where the same rule stands in
     a semester-system and an annual-system ordinance, pick the semester one
     first and then the annual one.
+  * A question can have the rule wrong ("why is 60% allowed" where the rule
+    says 75%). The passage with the real rule on that point answers it.
+  * If the only rules on the point are for particular programmes or groups
+    that the question could mean, pick those; the verdict is then "partly".
   * Leave out passages that only mention the topic.
 - verdict: "answered" if the picks state the answer; "partly" if they
   answer some of it; "not_found" if no passage does.

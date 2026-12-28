@@ -199,6 +199,39 @@ def test_nothing_after_two_searches_is_not_found():
     assert not result.confident and result.hits == []
 
 
+def test_nothing_picked_first_gets_a_second_reading():
+
+    pool = [Hit(fake_chunk(0, "the rule"), 0.5)]
+    result = look(retrieval_with(picker(
+        {"verdict": "not_found", "picks": [], "search_again": ["a"]},
+        {"verdict": "partly", "picks": [2], "search_again": []},
+    ), [Hit(fake_chunk(9, "x"), 0.4)]), pool)
+
+    assert [h.chunk.text for h in result.hits] == ["the rule"]
+
+
+def test_a_named_ordinance_is_read_before_not_found():
+    """"Why does Ordinance 11 allow 60%?" is corrected, not "not found"."""
+
+    from app.core.timing import Timer
+
+    pool = [Hit(fake_chunk(0, "other"), 0.6), Hit(fake_chunk(1, "75% attendance"), 0.5)]
+    key = ("d", "ordinance", "11")
+    index = SimpleNamespace(
+        find=lambda name, allowed: [SimpleNamespace(document_id="d", kind="ordinance", number="11")]
+        if name == "Ordinance 11" else [],
+        instrument_of={pool[1].chunk.id: key},
+        search=lambda *a: [],
+    )
+    service = retrieval_with(picker({"verdict": "not_found", "picks": [], "search_again": []}))
+    service._look = lambda plan, chunks, *a: service.picker.pick(plan, [h.chunk for h in chunks], 6)
+    plan = QueryPlan(original="q", standalone="q", named=["Ordinance 11"])
+    result = service._pick(None, plan, pool, 6, index, None, [0.0], [], Timer())
+
+    assert [h.chunk.text for h in result.hits] == ["75% attendance"]
+    assert result.verdict == "partly" and result.confident
+
+
 # --------------------------------------------------------------- overviews
 
 

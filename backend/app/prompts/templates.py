@@ -75,6 +75,8 @@ PRECISION
   of the original.
 - Give figures, dates, durations and majorities exactly as written, and a
   deadline with the event it runs from.
+- Leave an abbreviation as the text has it; spell it out only where the
+  text does.
 - Who holds an office is only as recent as the document naming them: give
   that document's date if it is shown.
 - Authority runs Act, Statute, Ordinance, Regulation. If provisions

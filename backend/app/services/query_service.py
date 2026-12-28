@@ -141,6 +141,8 @@ class QueryPlan:
     register_only: bool = False
     # Instruments likely to hold the answer, "Ordinance 7".
     instruments: list[str] = field(default_factory=list)
+    # Only those the question itself names, not the model's guesses.
+    named: list[str] = field(default_factory=list)
     # Rule-book wording for everyday words (see vocabulary.py).
     official: list[str] = field(default_factory=list)
 
@@ -244,6 +246,7 @@ class QueryService:
         plan.official = official_terms(said)
         named = [f"{kind.capitalize()} {number}" for kind, number in INSTRUMENT_NAME_RE.findall(said)]
         plan.instruments = list(dict.fromkeys([*named, *plan.instruments]))[:4]
+        plan.named = list(dict.fromkeys(named))
 
         for text in (plan.original, plan.standalone):
 
