@@ -133,7 +133,7 @@ class Settings(BaseSettings):
     PASSAGE_PICKER_ENABLED: bool = True
     # Candidates the picker reads, and how much of each.
     PICKER_POOL: int = 36
-    PICKER_PASSAGE_CHARS: int = 1400
+    PICKER_PASSAGE_CHARS: int = 1800
     # Search again in other words when the first search finds no answer.
     SECOND_SEARCH_ENABLED: bool = True
     # Characters of an instrument sent for an overview of all of it.
