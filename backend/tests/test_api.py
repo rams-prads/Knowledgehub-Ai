@@ -176,7 +176,7 @@ def test_stream_drops_a_half_answer_when_gemini_writes_it_again(client, rules, f
 
     original = fake_models.generate_stream
 
-    def drops_once(prompt, system=None, history=None, models=None, deadline=None):
+    def drops_once(prompt, system=None, history=None, models=None, deadline=None, silence=None):
         yield "The Controller publishes results within ninety"
         yield RESTART
         yield from original(prompt, system=system, history=history, models=models)

@@ -101,6 +101,13 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("EMBEDDING_QUERY_PREFIX", "BGE_QUERY_PREFIX"),
     )
     EMBEDDING_PASSAGE_PREFIX: str = ""
+    # How long sections are cut when a document is indexed: "windows" (every
+    # 1,000 characters) or "clauses" (at sub-clauses and sentences, with a
+    # label). Documents must be indexed again for a change to show.
+    CHUNK_STYLE: str = "windows"
+    # Speed test only: search a trial index instead of the library (see
+    # app/services/trial_library.py). Set per request, never here.
+    TRIAL_LIBRARY: str = ""
     EMBED_BATCH_SIZE: int = 64
 
     # ----------------------------------------------------------- Retrieval

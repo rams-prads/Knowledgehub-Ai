@@ -16,6 +16,11 @@ Options (each overrides one setting for this request only):
     mode      answer or dispute
     picker    on or off (a language model picks the passages)
     full      true returns the whole answer and what was read
+    library   a trial index to search instead of the library ("clauses")
+    main      another main Gemini model, e.g. gemini-3.8-flash
+    claims    the claim check: off, smart or always
+
+/api/bench/search?library=clauses compares searches with no model call.
 
 /api/bench/batch?ids=e01,e02 runs several test questions in one go.
 
@@ -29,12 +34,16 @@ import threading
 import time
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
+from sqlalchemy.orm import Session
 
 from app.core import tuning
+from app.core.config import settings
 from app.core.timing import clock
+from app.database.database import get_db
 from app.schemas.search import ChatRequest
+from app.services import trial_library
 from app.services.embedding_service import EmbeddingService
 from app.services.reranker_service import RerankerService
 
@@ -196,6 +205,9 @@ def batch(
     chain: str | None = None,
     picker: str | None = None,
     top_k: int | None = Query(default=None, ge=1, le=20),
+    library: str | None = Query(default=None, max_length=40),
+    main: str | None = Query(default=None, max_length=60),
+    claims: str | None = Query(default=None, pattern="^(off|smart|always)$"),
     again: int = 0,
 ):
     """Several test questions one after the other, each cut down to what a
@@ -210,8 +222,10 @@ def batch(
     results; add again=1, again=2 ... to run it afresh."""
 
     wanted = [i.strip() for i in ids.split(",") if i.strip()]
-    options = {"chain": chain, "picker": picker, "top_k": top_k}
-    key = (tuple(wanted), chain, picker, top_k, again)
+    options = {
+        "chain": chain, "picker": picker, "top_k": top_k, "library": library, "main": main, "claims": claims,
+    }
+    key = (tuple(wanted), *options.values(), again)
 
     with _runs_lock:
 
@@ -244,6 +258,111 @@ def batch(
     return StreamingResponse(lines(), media_type="text/plain; charset=utf-8")
 
 
+class PoolReader:
+    """Takes the place of the passage picker and keeps what it was given."""
+
+    def __init__(self):
+        self.chunks = []
+
+    def pick(self, plan, chunks, limit, timer=None, notes=""):
+
+        from app.services.passage_picker import Picked
+
+        self.chunks = list(chunks)
+
+        return Picked("not_found", [], [])
+
+
+def first_right(item: dict, chunks) -> int | None:
+    """Where the first passage with the answer stands: it is on an expected
+    page and holds one of the expected phrases."""
+
+    from app.services.verification_service import normalise
+
+    pages = set(item.get("expected_pages") or [])
+    phrases = [" ".join(normalise(p)) for p in item.get("expected_phrases") or []]
+
+    for rank, chunk in enumerate(chunks, start=1):
+
+        if chunk.page_start is None:
+            continue
+
+        if not pages & set(range(chunk.page_start, (chunk.page_end or chunk.page_start) + 1)):
+            continue
+
+        text = " ".join(normalise(chunk.text))
+
+        if not phrases or any(phrase in text for phrase in phrases):
+            return rank
+
+    return None
+
+
+@router.get("/search")
+def search(
+    library: str = Query(default="", max_length=200),
+    pool: int = Query(default=36, ge=6, le=60),
+    detail: bool = False,
+    db: Session = Depends(get_db),
+):
+    """How far up the right passage comes for every test question, before
+    any language model has a say. Only the rule-based question rewrite is
+    used, so this spends no free quota:
+
+        /api/bench/search?library=windows,clauses,labels
+
+    library is one or more trial indexes; "live" is the library itself."""
+
+    from app.services.query_service import QueryPlan, QueryService
+    from app.services.retrieval_service import RetrievalService
+
+    service = RetrievalService()
+    service.picker = reader = PoolReader()
+    asked = [q for q in load_questions().values() if q.get("expected_pages") and q.get("answerable", True)]
+    names = [n.strip() for n in library.split(",") if n.strip()] or ["live"]
+    report = {"questions": len(asked), "trial_indexes": trial_library.available()}
+    ranks: dict[str, dict[str, int | None]] = {}
+
+    for name in names:
+
+        token = tuning.use(
+            TRIAL_LIBRARY="" if name == "live" else name, PICKER_POOL=pool,
+            PASSAGE_PICKER_ENABLED=True, SECOND_SEARCH_ENABLED=False,
+        )
+        started = clock()
+
+        try:
+            ranks[name] = {}
+
+            for item in asked:
+                plan = QueryService._finish(QueryPlan(item["question"], item["question"], rewritten_by="rules"))
+                service.retrieve(plan, db, with_neighbors=False)
+                ranks[name][item["id"]] = first_right(item, reader.chunks)
+
+        finally:
+            tuning.reset(token)
+
+        found = [r for r in ranks[name].values() if r]
+        report[name] = {
+            "first": sum(r == 1 for r in found),
+            "top 6": sum(r <= 6 for r in found),
+            "top 12": sum(r <= 12 for r in found),
+            f"top {pool}": len(found),
+            "mean reciprocal rank": round(sum(1 / r for r in found) / len(asked), 3),
+            "missed": [i for i, r in ranks[name].items() if r is None],
+            "seconds": round(clock() - started, 1),
+        }
+
+    if detail or len(names) > 1:
+        report["ranks where they differ" if not detail else "ranks"] = {
+            i: [ranks[n][i] for n in names]
+            for i in ranks[names[0]]
+            if detail or len({ranks[n][i] for n in names}) > 1
+        }
+
+    return report
+
+
 @router.get("/ask")
 def ask(
     id: str | None = None,
@@ -257,6 +376,9 @@ def ask(
     mode: str = "answer",
     picker: str | None = None,
     full: bool = False,
+    library: str | None = Query(default=None, max_length=40),
+    main: str | None = Query(default=None, max_length=60),
+    claims: str | None = Query(default=None, pattern="^(off|smart|always)$"),
 ):
 
     item = None
@@ -295,6 +417,19 @@ def ask(
 
     if picker in ("on", "off"):
         overrides["PASSAGE_PICKER_ENABLED"] = picker == "on"
+
+    if library:
+
+        if library not in trial_library.available():
+            raise HTTPException(status_code=404, detail=f"Trial indexes: {trial_library.available()}")
+
+        overrides["TRIAL_LIBRARY"] = library
+
+    if main:
+        overrides["GEMINI_MODEL"] = main
+
+    if claims:
+        overrides["CLAIM_CHECK"] = claims
 
     request = ChatRequest(
         query=q,

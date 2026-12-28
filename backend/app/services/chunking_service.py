@@ -1,6 +1,9 @@
 import re
 from bisect import bisect_right
 
+from app.core.config import settings
+from app.services.clause_splitter import ClauseSplitter
+
 
 # Heading tails must look like titles (punctuation or Uppercase/digit
 # continuation), not sentences ("SCHEDULE A provides that..." is body text).
@@ -45,6 +48,13 @@ class ChunkingService:
     MIN_CHUNK_CHARS = 250
     MIN_BANNER_BODY_CHARS = 50
 
+    def __init__(self, style: str | None = None):
+        """style: "windows" cuts long sections every WINDOW characters,
+        "clauses" at their sub-clauses and sentences. Default: the
+        CHUNK_STYLE setting."""
+
+        self.style = style or settings.CHUNK_STYLE
+
     def chunk_pages(self, pages: list[dict]) -> list[dict]:
         """Structure-aware chunking of per-page text.
 
@@ -84,9 +94,9 @@ class ChunkingService:
 
             first_piece = True
 
-            for piece_offset, piece in self._split_oversized(
-                raw, section["section_title"]
-            ):
+            split = self._split_clauses if self.style == "clauses" else self._split_oversized
+
+            for piece_offset, piece, piece_length in split(raw, section["section_title"]):
 
                 piece_text = piece.strip()
 
@@ -100,7 +110,7 @@ class ChunkingService:
 
                 span_start = section["start"] + piece_offset
                 span_end = min(
-                    span_start + len(piece),
+                    span_start + piece_length,
                     section["end"],
                 )
 
@@ -343,14 +353,14 @@ class ChunkingService:
         return len(above) >= 40 and (above[-1].isalpha() or above[-1] == ",")
 
     def _split_oversized(self, section_text: str, section_title: str | None):
-        """Yield (offset_in_section, chunk_text) pieces.
+        """Yield (offset_in_section, chunk_text, length in the source).
 
         Sections within the size limit stay whole; larger ones are split
         with a sliding window, each continuation carrying the heading.
         """
 
         if len(section_text) <= self.MAX_CHUNK_CHARS:
-            yield 0, section_text
+            yield 0, section_text, len(section_text)
             return
 
         start = 0
@@ -367,6 +377,31 @@ class ChunkingService:
             if start > 0 and section_title:
                 piece = f"{section_title} (continued)\n{piece}"
 
-            yield start, piece
+            yield start, piece, len(piece)
 
             start += self.WINDOW - self.OVERLAP
+
+    def _split_clauses(self, section_text: str, section_title: str | None):
+        """The same, cut at sub-clauses and sentences. A continuation is
+        headed by the section and the clause it starts inside."""
+
+        if len(section_text) <= ClauseSplitter().limit:
+            yield 0, section_text, len(section_text)
+            return
+
+        for start, end, where in ClauseSplitter().split(section_text):
+
+            piece = section_text[start:end]
+            # Page text can start with spaces; the page is that of the
+            # first word, not of the gap before it.
+            lead = len(piece) - len(piece.lstrip())
+            body = piece.strip()
+
+            if not body:
+                continue
+
+            if start > 0 and section_title:
+                clause = f", clause {where}" if where else ""
+                body = f"{section_title}{clause} (continued)\n{body}"
+
+            yield start + lead, body, len(piece.strip())

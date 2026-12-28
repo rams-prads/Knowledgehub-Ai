@@ -77,8 +77,8 @@ class LLMService:
         dict of arguments and returns a result or a stream."""
 
         gemini = self.provider
-        main = [settings.GEMINI_MODEL]
-        rest = [m for m in settings.gemini_models if m not in main]
+        main = [tuning.get("GEMINI_MODEL")]
+        rest = [m for m in settings.gemini_models if m not in (*main, settings.GEMINI_MODEL)]
 
         method = "generate_stream" if kind == "stream" else "generate"
 

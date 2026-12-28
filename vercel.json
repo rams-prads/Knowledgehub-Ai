@@ -17,6 +17,7 @@
     "api": {
       "root": "backend/",
       "entrypoint": "main:app",
+      "buildCommand": "python scripts/build_trial_index.py",
       "functions": {
         "main.py": {
           "maxDuration": 300,

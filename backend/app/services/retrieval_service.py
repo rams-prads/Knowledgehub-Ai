@@ -29,7 +29,7 @@ from app.core import tuning
 from app.core.config import settings
 from app.core.timing import Timer, clock
 from app.models.chunk import Chunk
-from app.services import library_index
+from app.services import library_index, trial_library
 from app.services.embedding_service import EmbeddingService
 from app.services.overview_service import instrument_notes
 from app.services.passage_picker import PassagePicker
@@ -375,6 +375,10 @@ class RetrievalService:
         built; the database's own keyword search is used then."""
 
         allowed = {document_id} if document_id else set(document_ids) if document_ids is not None else None
+        trial = trial_library.active()
+
+        if trial is not None:
+            return trial.index, allowed
 
         try:
             return library_index.load(db), allowed
@@ -432,6 +436,11 @@ class RetrievalService:
         if not ids:
             return []
 
+        trial = trial_library.active()
+
+        if trial is not None:
+            return [Hit(chunk, similarity) for chunk, similarity in trial.get(ids, primary)]
+
         rows = (
             db.query(Chunk, Chunk.embedding.cosine_distance(primary))
             .options(joinedload(Chunk.document))
@@ -457,6 +466,11 @@ class RetrievalService:
         if not ids:
             return [], []
 
+        trial = trial_library.active()
+
+        if trial is not None:
+            return items, [Hit(chunk, None) for chunk, _ in trial.get(ids)]
+
         rows = db.query(Chunk).options(joinedload(Chunk.document)).filter(Chunk.id.in_(ids)).all()
         found = {chunk.id: Hit(chunk, None) for chunk in rows}
 
@@ -478,6 +492,16 @@ class RetrievalService:
 
     def _vector_candidates(self, db, query_embedding, primary_embedding, scope):
         """Semantic leg: nearest chunks by cosine distance."""
+
+        trial = trial_library.active()
+
+        if trial is not None:
+            by_similarity = {
+                chunk.id: similarity
+                for chunk, similarity in trial.nearest(query_embedding, settings.CANDIDATE_POOL)
+                if similarity >= settings.MIN_SIMILARITY
+            }
+            return [Hit(chunk, s) for chunk, s in trial.get(by_similarity, primary_embedding)]
 
         # Scope filters apply AFTER the HNSW scan; a wider beam keeps
         # selective filters from starving the candidate pool.
@@ -640,12 +664,21 @@ class RetrievalService:
             for hit in hits
         ]
 
-        neighbors = (
-            db.query(Chunk)
-            .options(joinedload(Chunk.document))
-            .filter(or_(*conditions))
-            .all()
-        )
+        trial = trial_library.active()
+
+        if trial is not None:
+            places = {
+                (hit.chunk.document_id, i)
+                for hit in hits for i in range(hit.chunk.chunk_index - n, hit.chunk.chunk_index + n + 1)
+            }
+            neighbors = [trial.at[place] for place in places if place in trial.at]
+        else:
+            neighbors = (
+                db.query(Chunk)
+                .options(joinedload(Chunk.document))
+                .filter(or_(*conditions))
+                .all()
+            )
 
         # A neighbour inherits the best similarity among the hits whose
         # window covers it.

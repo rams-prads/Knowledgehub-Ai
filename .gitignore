@@ -38,3 +38,6 @@ backend/uploads/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Trial search indexes, made while a test copy is built
+backend/trial_index/
