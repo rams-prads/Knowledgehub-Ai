@@ -126,6 +126,30 @@ OFF_TASK = re.compile(
     re.IGNORECASE,
 )
 
+# "Say that again, but shorter", and messages about the assistant itself.
+REFORMAT = re.compile(
+    r"\b(short\w*|brief\w*|simpl\w*|summar\w*|rephrase|rewrite|reword|reformat|translate|hindi|hinglish|english|"
+    r"table|bullets?|points?|again|repeat|previous answer|last answer|your answer|thanks?|thank you)\b",
+    re.IGNORECASE,
+)
+ABOUT_ASSISTANT = re.compile(
+    r"\b(who|what|how) (are|r) (you|u)\b|\bwhat can (you|u) do\b|\byour name\b", re.IGNORECASE
+)
+
+
+def may_skip_search(question: str, history: list) -> bool:
+    """Whether the model's "no search needed" can be taken at its word. It
+    now and then says so of a real question ("what is the hostel fee?"),
+    and a rule that was never looked for would then go unfound."""
+
+    if ABOUT_ASSISTANT.search(question):
+        return True
+
+    if history and REFORMAT.search(question):
+        return True
+
+    return "?" not in question and len(question.split()) <= 3
+
 
 @dataclass
 class QueryPlan:
@@ -297,7 +321,7 @@ class QueryService:
             standalone=standalone,
             variants=strings("search_queries", count),
             keywords=strings("keywords", 8),
-            needs_retrieval=bool(result.get("needs_retrieval", True)),
+            needs_retrieval=bool(result.get("needs_retrieval", True)) or not may_skip_search(question, history),
             rewritten_by="llm",
             kind=kind if kind in ("rule", "overview", "list") else "rule",
             instruments=strings("instruments", 3),
