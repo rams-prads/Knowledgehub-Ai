@@ -70,3 +70,13 @@ def test_only_the_public_rule_books_are_sent(tmp_path, monkeypatch):
     note = build_trial_index.gemini_trial(rows, texts, np.eye(2), {"rules"}, tmp_path, embedder(models))
 
     assert len(models.sent) == sent and "build cache" in note
+
+
+def test_hindi_questions_take_the_pages_of_the_english_ones():
+
+    from app.api.routes.bench import hindi_questions, load_questions
+
+    rows = hindi_questions()
+
+    assert len(rows) == 20 and all(row["expected_pages"] for row in rows)
+    assert not {row["id"] for row in rows} & set(load_questions())

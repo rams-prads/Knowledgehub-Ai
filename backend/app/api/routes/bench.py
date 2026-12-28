@@ -71,6 +71,17 @@ def chat_service():
     return _chat_service
 
 
+def hindi_questions() -> list[dict]:
+    """Questions of the set again in Hindi or Hinglish, with the same
+    expected pages."""
+
+    known = load_questions()
+    lines = (EVAL_FOLDER / "questions.hindi.jsonl").read_text(encoding="utf-8").splitlines()
+    rows = [json.loads(line) for line in lines if line.strip()]
+
+    return [{**known[row["same_as"]], "id": row["id"], "question": row["question"]} for row in rows]
+
+
 def load_questions() -> dict[str, dict]:
 
     questions = {}
@@ -303,6 +314,7 @@ def search(
     library: str = Query(default="", max_length=200),
     pool: int = Query(default=36, ge=6, le=60),
     detail: bool = False,
+    hindi: bool = False,
     db: Session = Depends(get_db),
 ):
     """How far up the right passage comes for every test question, before
@@ -311,14 +323,17 @@ def search(
 
         /api/bench/search?library=windows,clauses,labels
 
-    library is one or more trial indexes; "live" is the library itself."""
+    hindi=true asks the Hindi and Hinglish ones instead. library is one or
+    more trial indexes; "live" is the library itself."""
 
     from app.services.query_service import QueryPlan, QueryService
     from app.services.retrieval_service import RetrievalService
 
     service = RetrievalService()
     service.picker = reader = PoolReader()
-    asked = [q for q in load_questions().values() if q.get("expected_pages") and q.get("answerable", True)]
+    asked = hindi_questions() if hindi else [
+        q for q in load_questions().values() if q.get("expected_pages") and q.get("answerable", True)
+    ]
     names = [n.strip() for n in library.split(",") if n.strip()] or ["live"]
     report = {"questions": len(asked), "trial_indexes": trial_library.available()}
     ranks: dict[str, dict[str, int | None]] = {}
