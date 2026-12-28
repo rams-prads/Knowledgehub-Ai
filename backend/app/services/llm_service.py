@@ -78,28 +78,21 @@ class LLMService:
         main = [settings.GEMINI_MODEL]
         rest = [m for m in settings.gemini_models if m not in main]
 
-        if kind == "json":
-            # Query rewriting stays on Gemini's fast model, as before. It
-            # does not fall back to Groq: Groq's per-minute token cap is kept
-            # for the answer, and search has a rule-based fallback anyway.
-            gemini_json = ("gemini", lambda a: gemini.generate_json(
-                a["prompt"], schema=a["schema"], system=a["system"],
-                models=[settings.GEMINI_FAST_MODEL, *settings.gemini_models],
-            ))
-
-            # QUERY_REWRITE_PROVIDER=groq asks Groq first (faster), with
-            # Gemini's fast model as the fallback.
-            if str(tuning.get("QUERY_REWRITE_PROVIDER")).strip().lower() == "groq" and self.groq.configured:
-                return [
-                    (f"groq {settings.GROQ_MODEL}", lambda a: self.groq.generate_json(
-                        a["prompt"], schema=a["schema"], system=a["system"],
-                    )),
-                    gemini_json,
-                ]
-
-            return [gemini_json]
-
         method = "generate_stream" if kind == "stream" else "generate"
+
+        order = [name.strip().lower() for name in str(tuning.get("ANSWER_CHAIN")).split(",")]
+        order = list(dict.fromkeys(order))
+
+        def patience(name):
+            """A stalled stream is dropped sooner while another model is
+            still waiting to be asked."""
+
+            if kind != "stream":
+                return {}
+
+            later = [n for n in order[order.index(name) + 1:] if n != "groq" or self.groq.configured] if name in order else []
+
+            return {"silence": settings.GEMINI_FIRST_WORDS_SECONDS} if later else {}
 
         # One time budget for the whole chain (LLM_DEADLINE_SECONDS), with
         # part of it held back for Groq when Groq is set up.
@@ -115,7 +108,7 @@ class LLMService:
         available = {
             "gemini": (f"gemini {main[0]}", lambda a: getattr(gemini, method)(
                 a["prompt"], system=a["system"], history=a["history"], models=main,
-                deadline=main_deadline,
+                deadline=main_deadline, **patience("gemini"),
             )),
             "groq": (f"groq {settings.GROQ_MODEL}", lambda a: getattr(self.groq, method)(
                 a["prompt"], system=a["system"], history=a["history"], compact=compact,
@@ -126,11 +119,10 @@ class LLMService:
         if rest:
             available["lite"] = (f"gemini {', '.join(rest)}", lambda a: getattr(gemini, method)(
                 a["prompt"], system=a["system"], history=a["history"], models=rest,
-                deadline=deadline,
+                deadline=deadline, **patience("lite"),
             ))
 
-        order = [name.strip().lower() for name in str(tuning.get("ANSWER_CHAIN")).split(",")]
-        stages = [available[name] for name in dict.fromkeys(order) if name in available]
+        stages = [available[name] for name in order if name in available]
 
         return stages or list(available.values())
 
@@ -258,12 +250,34 @@ class LLMService:
         self._give_up(configured, last_error, not_configured)
 
     def generate_json(
-        self, prompt: str, schema: dict, system: str | None = None, timer: Timer | None = None
+        self,
+        prompt: str,
+        schema: dict,
+        system: str | None = None,
+        timer: Timer | None = None,
+        label: str = "rewrite",
+        budget: float | None = None,
+        groq_prompt: str | None = None,
     ) -> dict:
+        """A small structured answer (rewriting a question, picking
+        passages) from Gemini's small models.
 
-        return self._run(
-            self._stages("json"),
-            {"prompt": prompt, "schema": schema, "system": system},
-            timer,
-            label="rewrite",
-        )
+        groq_prompt is a short version of the prompt for Groq, asked only
+        when Gemini fails: Groq's per-minute allowance is mostly needed for
+        the answer. Without it Groq is not asked. With
+        QUERY_REWRITE_PROVIDER=groq it is asked first."""
+
+        gemini = ("gemini", lambda a: self.provider.generate_json(
+            prompt, schema=schema, system=system, budget=budget,
+        ))
+        stages = [gemini]
+
+        if groq_prompt and self.groq.configured:
+
+            groq = (f"groq {settings.GROQ_MODEL}", lambda a: self.groq.generate_json(
+                groq_prompt, schema=schema, system=system, budget=budget,
+            ))
+            first = str(tuning.get("QUERY_REWRITE_PROVIDER")).strip().lower() == "groq"
+            stages = [groq, gemini] if first else [gemini, groq]
+
+        return self._run(stages, {}, timer, label=label)

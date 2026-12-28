@@ -16,9 +16,11 @@ class Settings(BaseSettings):
     # rate-limited, out of free quota, or unavailable. Free-tier quotas are
     # per model, so a fallback chain keeps answers coming on a busy day.
     GEMINI_MODEL: str = "gemini-3.6-flash"
-    GEMINI_FALLBACK_MODELS: str = "gemini-3.1-flash-lite"
+    GEMINI_FALLBACK_MODELS: str = "gemini-3.1-flash-lite,gemini-3.5-flash-lite"
     # Small, fast model for query rewriting (one cheap call per question).
     GEMINI_FAST_MODEL: str = "gemini-3.1-flash-lite"
+    # Asked when the fast model is slow, busy or out of its own free quota.
+    GEMINI_FAST_BACKUP_MODELS: str = "gemini-3.5-flash-lite"
     # Unset = the model's own default (recommended for Gemini 3 models).
     GEMINI_TEMPERATURE: float | None = None
     LLM_MAX_RETRIES: int = 2
@@ -30,9 +32,16 @@ class Settings(BaseSettings):
     # words and any silence after them; the answer as a whole may still
     # run up to the question's time budget. 0 = use LLM_TIMEOUT_SECONDS.
     GEMINI_STREAM_SILENCE_SECONDS: int = 25
-    # Most seconds the question rewrite may take across Gemini models
-    # before search goes ahead with the rule-based rewrite.
+    # The same limit while another model is still waiting to be asked: there
+    # is no point in waiting long for one that has stalled.
+    GEMINI_FIRST_WORDS_SECONDS: int = 14
+    # Most seconds a small helper call (rewriting the question, picking the
+    # passages) may take across models before search goes on without it.
     QUERY_REWRITE_BUDGET_SECONDS: int = 12
+    # The free tier sometimes sits on a request for many seconds. When a
+    # helper call has not answered after this long, the next small model is
+    # asked as well and the first reply wins.
+    FAST_CALL_HEDGE_SECONDS: float = 4
     # Total seconds one question may spend waiting on Gemini across retries
     # and fallback models (0 = no limit). Set it below the host's request
     # limit (Vercel Hobby stops a request at 300 s) so the user gets a clear
@@ -112,6 +121,18 @@ class Settings(BaseSettings):
     # answer "not found" without spending a Gemini call. Tune with the
     # eval harness (it prints suggested_min_score).
     RERANK_MIN_SCORE: float = 0.02
+
+    # Read the candidate passages with a language model and keep the ones
+    # that answer the question, instead of trusting the small reranker. The
+    # reranker takes over when that model cannot be reached.
+    PASSAGE_PICKER_ENABLED: bool = True
+    # Candidates the picker reads, and how much of each.
+    PICKER_POOL: int = 36
+    PICKER_PASSAGE_CHARS: int = 1400
+    # Search again in other words when the first search finds no answer.
+    SECOND_SEARCH_ENABLED: bool = True
+    # Characters of an instrument sent for an overview of all of it.
+    OVERVIEW_MAX_CHARS: int = 45000
 
     # Query understanding: turns follow-ups into standalone questions and
     # adds alternative phrasings in statutory vocabulary.
@@ -225,6 +246,14 @@ class Settings(BaseSettings):
 
         # Keep order, drop duplicates.
         return list(dict.fromkeys(models))
+
+    @property
+    def fast_models(self) -> list[str]:
+        """Small models for helper calls, in the order they are asked."""
+
+        names = [self.GEMINI_FAST_MODEL, *self.GEMINI_FAST_BACKUP_MODELS.split(",")]
+
+        return list(dict.fromkeys(name.strip() for name in names if name.strip()))
 
     @property
     def cors_origins(self) -> list[str]:

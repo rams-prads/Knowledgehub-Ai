@@ -28,7 +28,10 @@ def normalise(text: str) -> list[str]:
 
     text = unicodedata.normalize("NFKC", text)
     text = text.replace("’", "'").replace("‘", "'").replace("“", '"').replace("”", '"')
-    text = re.sub(r"[*_`]", "", text)
+    # "CGPA × 10" and "CGPA x 10" are the same words.
+    text = text.replace("×", " x ")
+    text = re.sub(r"\\(?:times|%)", lambda m: " x " if m.group(0) == "\\times" else "%", text)
+    text = re.sub(r"[*_`$]", "", text)
 
     return re.findall(r"[a-z0-9]+(?:'[a-z]+)?", text.lower())
 

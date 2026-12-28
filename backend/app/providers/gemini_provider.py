@@ -12,7 +12,9 @@
 
 import json
 import logging
+import math
 import time
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 
 import httpx
@@ -26,6 +28,8 @@ logger = logging.getLogger(__name__)
 
 # HTTP codes worth retrying or falling back on.
 TRANSIENT_CODES = {408, 429, 500, 502, 503, 504}
+# Google refuses a request that asks for a shorter deadline than this.
+MIN_SERVER_SECONDS = 10
 
 
 class LLMNotConfiguredError(RuntimeError):
@@ -210,7 +214,7 @@ class GeminiProvider:
 
             return config.model_copy(update={"http_options": types.HttpOptions(
                 timeout=int(silence * 1000),
-                headers={"X-Server-Timeout": str(remaining)},
+                headers={"X-Server-Timeout": str(max(MIN_SERVER_SECONDS, remaining))},
             )})
 
         if deadline is None:
@@ -221,7 +225,10 @@ class GeminiProvider:
         if remaining >= settings.LLM_TIMEOUT_SECONDS:
             return config
 
-        return config.model_copy(update={"http_options": types.HttpOptions(timeout=remaining * 1000)})
+        return config.model_copy(update={"http_options": types.HttpOptions(
+            timeout=remaining * 1000,
+            headers={"X-Server-Timeout": str(max(MIN_SERVER_SECONDS, remaining))},
+        )})
 
     def _with_fallback(self, models: list[str], call, deadline: float | None = None, state: dict | None = None):
         """Run call(model) across the fallback chain with retries. When
@@ -298,32 +305,87 @@ class GeminiProvider:
         schema: dict,
         system: str | None = None,
         models: list[str] | None = None,
+        budget: float | None = None,
     ) -> dict:
+        """One small JSON answer, quickly.
 
+        Models are asked one after the other, but a slow one is not waited
+        for: after FAST_CALL_HEDGE_SECONDS the next is asked as well and the
+        first good reply wins. A failed one brings the next forward."""
+
+        models = models or settings.fast_models
+        budget = budget or settings.QUERY_REWRITE_BUDGET_SECONDS or settings.LLM_TIMEOUT_SECONDS
         contents = self._contents(prompt, None)
-        state = {
-            "config": self._config(
-                system, json_schema=schema, thinking=tuning.get("GEMINI_FAST_THINKING_LEVEL")
+        config = self._config(system, json_schema=schema, thinking=tuning.get("GEMINI_FAST_THINKING_LEVEL"))
+        deadline = time.monotonic() + budget
+        client = self.client
+
+        def ask(model):
+
+            remaining = max(1.0, deadline - time.monotonic())
+            options = types.HttpOptions(
+                timeout=int(remaining * 1000),
+                # Google turns down a deadline under 10 s, so it is told at
+                # least that; our own side still stops waiting on time.
+                headers={"X-Server-Timeout": str(max(MIN_SERVER_SECONDS, math.ceil(remaining)))},
             )
-        }
 
-        def call(model, deadline):
-            response = self.client.models.generate_content(
-                model=model, contents=contents, config=self._call_config(state["config"], deadline)
-            )
-            return json.loads(response.text or "{}")
+            def call(config):
+                response = client.models.generate_content(
+                    model=model, contents=contents,
+                    config=config.model_copy(update={"http_options": options}),
+                )
+                return json.loads(response.text or "{}")
 
-        # The rewrite only sharpens the search, and search has a rule-based
-        # fallback, so it gets a short budget of its own.
-        budget = settings.QUERY_REWRITE_BUDGET_SECONDS
-        deadline = time.monotonic() + budget if budget > 0 else None
+            try:
+                return call(config)
+            except Exception as error:
+                if self._thinking_refused(error, config):
+                    return call(self._without_thinking(config))
+                raise
 
-        return self._with_fallback(
-            models or [settings.GEMINI_FAST_MODEL, *settings.gemini_models],
-            call,
-            deadline=deadline,
-            state=state,
-        )
+        # Not a "with" block: leaving one would wait for the slow call.
+        pool = ThreadPoolExecutor(max_workers=len(models), thread_name_prefix="fast-json")
+        waiting = list(models)
+        running = {}
+        last_error = None
+
+        try:
+            while waiting or running:
+
+                now = time.monotonic()
+
+                if now >= deadline:
+                    break
+
+                if waiting:
+                    model = waiting.pop(0)
+                    running[pool.submit(ask, model)] = model
+
+                patience = deadline - time.monotonic()
+
+                if waiting:
+                    patience = min(patience, settings.FAST_CALL_HEDGE_SECONDS)
+
+                done, _ = wait(running, timeout=max(0.0, patience), return_when=FIRST_COMPLETED)
+
+                for future in done:
+
+                    model = running.pop(future)
+
+                    try:
+                        return future.result()
+                    except Exception as error:
+                        last_error = error
+                        logger.warning("Gemini %s gave no JSON: %s", model, error)
+
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
+
+        raise LLMUnavailableError(
+            f"Gemini's small models did not answer in time ({str(last_error)[:120]})"
+            if last_error else "Gemini's small models did not answer in time"
+        ) from last_error
 
     def generate_stream(
         self,
@@ -332,6 +394,7 @@ class GeminiProvider:
         history: list[ChatTurn] | None = None,
         models: list[str] | None = None,
         deadline: float | None = None,
+        silence: float | None = None,
     ):
         """Yield text pieces.
 
@@ -349,8 +412,16 @@ class GeminiProvider:
         last_error = None
         deadline = deadline if deadline is not None else self._deadline()
         restarts = 0
+        models = models or settings.gemini_models
+        patience = silence or settings.GEMINI_STREAM_SILENCE_SECONDS or None
 
-        for model in models or settings.gemini_models:
+        for model in models:
+
+            # Wait less for a stalled model while another can still be asked.
+            if patience and model != models[-1]:
+                silence = min(patience, settings.GEMINI_FIRST_WORDS_SECONDS)
+            else:
+                silence = patience
 
             for attempt in range(settings.LLM_MAX_RETRIES + 1):
 
@@ -362,7 +433,8 @@ class GeminiProvider:
                         model=model,
                         contents=contents,
                         config=self._call_config(
-                            config, deadline, silence=settings.GEMINI_STREAM_SILENCE_SECONDS or None
+                            config, deadline,
+                            silence=silence,
                         ),
                     ):
                         if piece.text:

@@ -114,14 +114,14 @@ class FakeLLM:
         self.calls.append({"prompt": prompt, "system": system, "history": history})
         return self._answer(prompt)
 
-    def generate_stream(self, prompt, system=None, history=None, models=None, deadline=None):
+    def generate_stream(self, prompt, system=None, history=None, models=None, deadline=None, silence=None):
         self.calls.append({"prompt": prompt, "system": system, "history": history})
         answer = self._answer(prompt)
 
         for i in range(0, len(answer), 20):
             yield answer[i:i + 20]
 
-    def generate_json(self, prompt, schema, system=None, models=None):
+    def generate_json(self, prompt, schema, system=None, models=None, budget=None):
         raise RuntimeError("rewriting is exercised separately")
 
 

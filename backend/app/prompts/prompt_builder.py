@@ -1,6 +1,8 @@
 from app.prompts.templates import (
     CONVERSATION_RULES,
     DISPUTE_INSTRUCTIONS,
+    OVERVIEW_INSTRUCTIONS,
+    REGISTER_INSTRUCTIONS,
     SYSTEM_PROMPT,
 )
 
@@ -10,14 +12,20 @@ class PromptBuilder:
     rules, sent as a real system prompt) and the user turn (the retrieved
     context plus the question)."""
 
-    def system_prompt(self, mode: str = "answer", has_history: bool = False) -> str:
+    def system_prompt(self, mode: str = "answer", has_history: bool = False, kind: str = "rule") -> str:
 
         system = SYSTEM_PROMPT.strip()
 
         if has_history:
             system += "\n" + CONVERSATION_RULES
 
-        if mode == "dispute":
+        if kind == "overview":
+            system += "\n" + OVERVIEW_INSTRUCTIONS
+
+        elif kind == "list":
+            system += "\n" + REGISTER_INSTRUCTIONS
+
+        elif mode == "dispute":
             system += "\n" + DISPUTE_INSTRUCTIONS
 
         return system
@@ -27,9 +35,13 @@ class PromptBuilder:
         question: str,
         context: str,
         standalone_question: str | None = None,
+        notes: str = "",
     ) -> str:
+        """notes says what the instruments in the context are."""
 
-        prompt = f"""================ DOCUMENT CONTEXT ================
+        about = f"ABOUT THESE INSTRUMENTS\n{notes}\n\n" if notes else ""
+
+        prompt = f"""{about}================ DOCUMENT CONTEXT ================
 
 {context}
 

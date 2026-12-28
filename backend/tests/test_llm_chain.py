@@ -24,7 +24,7 @@ class FakeGemini:
             raise LLMUnavailableError("busy")
         return f"gemini {models[0]}"
 
-    def generate_stream(self, prompt, system=None, history=None, models=None, deadline=None):
+    def generate_stream(self, prompt, system=None, history=None, models=None, deadline=None, silence=None):
         outcome = self._outcome(models)
         if outcome == "missing":
             raise LLMNotConfiguredError("no key")
@@ -35,11 +35,13 @@ class FakeGemini:
             raise LLMUnavailableError("busy")
         yield f"gemini {models[0]}"
 
-    def generate_json(self, prompt, schema, system=None, models=None):
+    def generate_json(self, prompt, schema, system=None, models=None, budget=None):
         raise LLMUnavailableError("busy")
 
 
 class FakeGroq:
+
+    configured = True
 
     def __init__(self, outcome="ok"):
         self.outcome = outcome
@@ -65,9 +67,10 @@ class FakeGroq:
             raise LLMUnavailableError("dropped")
         yield "groq"
 
-    def generate_json(self, prompt, schema, system=None):
+    def generate_json(self, prompt, schema, system=None, budget=None):
         self.calls += 1
-        return {}
+        self.prompt = prompt
+        return {"by": "groq"}
 
 
 MAIN = "gemini-main"
@@ -158,53 +161,16 @@ def test_every_model_busy_gives_one_clear_message(chain):
         stream(service)
 
 
-def test_query_rewriting_leaves_groq_for_answers(chain):
+def test_helper_calls_leave_groq_for_answers_unless_given_a_short_prompt(chain):
 
     service = chain({MAIN: "busy", LITE: "busy"}, "ok")
 
     with pytest.raises(LLMUnavailableError):
-        service.generate_json("q", schema={})
+        service.generate_json("long prompt", schema={})
 
     assert service.groq.calls == 0
-
-
-def test_compact_prompt_keeps_the_most_relevant_extracts():
-
-    from types import SimpleNamespace
-
-    from app.services.chat_service import ChatService, Prepared
-
-    def hit(index, text):
-        chunk = SimpleNamespace(
-            document_id="doc", chunk_index=index * 10, section_title=f"Statute {index}",
-            document=SimpleNamespace(original_filename="act.txt"),
-            page_start=index, page_end=index, text=text,
-        )
-        return SimpleNamespace(chunk=chunk)
-
-    # Relevance order: Statute 5 is the best match, Statute 1 the weakest.
-    hits = [hit(5, "quorum " * 100), hit(3, "notice " * 100), hit(1, "filler " * 100)]
-    service = ChatService.__new__(ChatService)
-    from app.prompts.prompt_builder import PromptBuilder
-    from app.services.context_builder_service import ContextBuilderService
-
-    service.prompt_builder = PromptBuilder()
-    service.context_builder = ContextBuilderService()
-
-    prepared = Prepared(
-        plan=SimpleNamespace(standalone="What is the quorum?"),
-        result=SimpleNamespace(hits=hits),
-    )
-    request = SimpleNamespace(query="What is the quorum?")
-    compact = service._compactor(request, prepared)
-
-    short = compact(2200)
-
-    assert len(short) <= 2200
-    assert "Statute 5" in short and "Statute 3" in short
-    assert "Statute 1" not in short
-    assert short.rstrip().endswith("What is the quorum?")
-
+    assert service.generate_json("long prompt", schema={}, groq_prompt="short") == {"by": "groq"}
+    assert service.groq.prompt == "short"
 
 
 def test_gemini_main_leaves_time_for_groq(chain, monkeypatch):

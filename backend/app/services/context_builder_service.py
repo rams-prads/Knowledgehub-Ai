@@ -16,6 +16,7 @@ class ContextBuilderService:
 
         # Accept retrieval Hits or (chunk, distance) pairs.
         plain = [getattr(item, "chunk", None) or item[0] for item in chunks]
+        plain = self._most_relevant(plain, max_characters)
 
         # Sort into document order and group contiguous chunks so the
         # model reads coherent passages instead of shuffled fragments.
@@ -34,12 +35,35 @@ class ContextBuilderService:
             block = self._render_run(run)
 
             if current_length + len(block) > max_characters:
-                break
+                continue
 
             context += block
             current_length += len(block)
 
         return context.rstrip()
+
+    # Room for one block's [Document | Section | Page] line.
+    HEADER_CHARS = 170
+
+    def _most_relevant(self, plain, max_characters: int) -> list:
+        """The chunks that fit, taken in the order given (best first), so
+        what is dropped is the least relevant and not whatever comes last
+        in the document."""
+
+        kept = []
+        used = 0
+
+        for chunk in plain:
+
+            size = len(chunk.text) + self.HEADER_CHARS
+
+            if used + size > max_characters and kept:
+                continue
+
+            kept.append(chunk)
+            used += size
+
+        return kept
 
     def _group_runs(self, ordered):
 
