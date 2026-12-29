@@ -19,7 +19,9 @@ FIRST, WORK OUT WHOM EACH RULE IS FOR
 Many ordinances carry almost the same clause for different programmes, and
 many rules are for one group only.
 1. Match the rule to the person in the question. A rule for employees or
-   teachers never answers a question about students, and the reverse. If the
+   teachers never answers a question about students, and the reverse.
+   Research scholars, Ph.D. candidates and residents are students: a rule
+   for them does answer, named as theirs ("For Ph.D. scholars, ..."). If the
    context holds only the other group's rule, say that no rule for the
    group asked about was found, and then mention the other one as what it is.
 2. If the question names a programme, use the ordinance that covers it. An
@@ -78,7 +80,9 @@ PRECISION
 - Where a table or schedule has a column or line for each type, category or
   stage, give the figure for every one of them, and say in the first
   sentence that it depends on the type. Never present one column's figure
-  as the rule for all.
+  as the rule for all. Tables here have lost their layout: match headings
+  to figures in the order they are printed, and if the match is not
+  certain, give the range and send the reader to the page.
 - Leave an abbreviation as the text has it; spell it out only where the
   text does.
 - Who holds an office is only as recent as the document naming them: give

@@ -19,6 +19,7 @@ Options (each overrides one setting for this request only):
     library   a trial index to search instead of the library ("clauses")
     main      another main Gemini model, e.g. gemini-3.8-flash
     claims    the claim check: off, smart or always
+    effort    how long Groq thinks: low, medium or high
 
 /api/bench/search?library=clauses compares searches with no model call.
 
@@ -137,6 +138,8 @@ def questions():
     ]
 
 
+BRIEF_LEAVES_OUT = {"q", "first_s", "rewrite", "kind", "again", "stages", "check"}
+
 # Stop starting new questions this long into a batch; the host ends a
 # request at 300 s.
 BATCH_SECONDS = 235
@@ -199,6 +202,7 @@ class BatchRun:
             "error": full["error"],
             "check": full.get("check") and {k: v for k, v in full["check"].items() if k != "phrases_found"},
             "quotes": full["quotes"],
+            "claims": full["claims"],
             "read": full["read"],
             "answer": full["answer"],
         }
@@ -219,7 +223,9 @@ def batch(
     library: str | None = Query(default=None, max_length=40),
     main: str | None = Query(default=None, max_length=60),
     claims: str | None = Query(default=None, pattern="^(off|smart|always)$"),
+    effort: str | None = Query(default=None, pattern="^(low|medium|high)$"),
     again: int = 0,
+    brief: bool = False,
 ):
     """Several test questions one after the other, each cut down to what a
     person needs to judge the answer, one JSON line per question as it is
@@ -230,11 +236,13 @@ def batch(
     Questions whose id starts with d run in dispute mode. pause spaces them
     out for the free per-minute limits. Any left when time runs out are
     listed on the last line. Asking for the same batch again shows the same
-    results; add again=1, again=2 ... to run it afresh."""
+    results; add again=1, again=2 ... to run it afresh. brief leaves out the
+    question and the timings of each stage."""
 
     wanted = [i.strip() for i in ids.split(",") if i.strip()]
     options = {
         "chain": chain, "picker": picker, "top_k": top_k, "library": library, "main": main, "claims": claims,
+        "effort": effort,
     }
     key = (tuple(wanted), *options.values(), again)
 
@@ -256,6 +264,10 @@ def batch(
             while sent < len(run.rows):
                 row = dict(run.rows[sent])
                 row["answer"] = (row.get("answer") or "")[:chars]
+
+                if brief:
+                    row = {k: v for k, v in row.items() if v and k not in BRIEF_LEAVES_OUT}
+
                 yield json.dumps(row, ensure_ascii=False) + "\n"
                 sent += 1
 
@@ -394,6 +406,7 @@ def ask(
     library: str | None = Query(default=None, max_length=40),
     main: str | None = Query(default=None, max_length=60),
     claims: str | None = Query(default=None, pattern="^(off|smart|always)$"),
+    effort: str | None = Query(default=None, pattern="^(low|medium|high)$"),
 ):
 
     item = None
@@ -445,6 +458,9 @@ def ask(
 
     if claims:
         overrides["CLAIM_CHECK"] = claims
+
+    if effort:
+        overrides["GROQ_REASONING_EFFORT"] = effort
 
     request = ChatRequest(
         query=q,
@@ -514,6 +530,7 @@ def ask(
             {"total": verification.get("quotes_total"), "verified": verification.get("quotes_verified")}
             if verification else None
         ),
+        "claims": (verification or {}).get("claims"),
     }
 
     if full:

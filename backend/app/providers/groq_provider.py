@@ -18,6 +18,7 @@ from collections.abc import Callable
 
 import httpx
 
+from app.core import tuning
 from app.core.config import settings
 from app.providers.gemini_provider import ChatTurn, LLMNotConfiguredError, LLMUnavailableError
 
@@ -167,7 +168,7 @@ class GroqProvider:
         # gpt-oss models think before they answer. Keep that short, and
         # leave it out of the response.
         if settings.GROQ_MODEL.startswith("openai/gpt-oss"):
-            body["reasoning_effort"] = settings.GROQ_REASONING_EFFORT
+            body["reasoning_effort"] = tuning.get("GROQ_REASONING_EFFORT")
             body["include_reasoning"] = False
 
         if json_mode:
