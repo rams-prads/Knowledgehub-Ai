@@ -54,6 +54,8 @@ TOP_UP_TO = {"answered": 3, "partly": 5}
 # beside the second search's, and passages read from an instrument the
 # question names.
 SECOND_READING = 8
+# ... at the top of a shorter list, so each is read with more care.
+SECOND_POOL = 24
 NAMED_PASSAGES = 3
 
 
@@ -288,8 +290,8 @@ class RetrievalService:
             # What was picked already stays in the running; with nothing
             # picked, the first search's best get a second reading.
             kept = [] if chosen else pool[:SECOND_READING]
-            room = tuning.get("PICKER_POOL") - len(chosen) - len(kept)
-            second_pool = chosen + fresh[:room] + kept
+            room = max(0, min(tuning.get("PICKER_POOL"), SECOND_POOL) - len(chosen) - len(kept))
+            second_pool = chosen + kept + fresh[:room]
             mark = timer.add("second search", mark)
 
             if fresh:
