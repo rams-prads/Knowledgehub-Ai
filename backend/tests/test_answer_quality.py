@@ -349,3 +349,39 @@ def test_a_real_question_is_always_searched(question, history, skips):
     from app.services.query_service import may_skip_search
 
     assert may_skip_search(question, history) is skips
+
+
+# --------------------------------------------------------------- language
+
+
+@pytest.mark.parametrize("question, language", [
+    ("डीन का कार्यकाल कितना होता है", "Devanagari"),
+    ("ek student kitne academic break le sakta hai", "Hinglish"),
+    ("teachers kis umar mein retire hote hain", "Hinglish"),
+    ("who can grant leave of absence to a student", ""),
+    ("How often does the Court meet?", ""),
+])
+def test_the_answer_language_is_said_beside_the_question(question, language):
+
+    from app.prompts.prompt_builder import PromptBuilder
+
+    prompt = PromptBuilder().user_prompt(question, "context")
+
+    assert (language in prompt) if language else ("Answer in" not in prompt)
+
+
+def test_seniors_who_harass_are_ragging():
+
+    from app.services.vocabulary import official_terms
+
+    assert "prohibition of ragging" in " ".join(official_terms("my seniors keep harassing me"))
+
+
+def test_hindi_test_questions_take_the_pages_of_the_english_ones():
+
+    from app.api.routes.bench import hindi_questions, load_questions
+
+    rows = hindi_questions()
+
+    assert len(rows) == 20 and all(row["expected_pages"] for row in rows)
+    assert not {row["id"] for row in rows} & set(load_questions())

@@ -28,7 +28,7 @@ GLOSSARY: list[tuple[str, str]] = [
     (r"\b(pass|passing|minimum)\b.*\b(marks?|percent\w*|grade)\b|\bkitne marks\b", "minimum passing marks"),
     (r"\b(percentage|convert|conversion)\b.*\b(cgpa|sgpa)\b|\b(cgpa|sgpa)\b.*\b(percentage|convert\w*)\b",
      "CGPA multiplied by 10 equivalent percentage"),
-    (r"\b(bully\w*|ragging|ragged|harass\w* (by )?seniors?)\b", "prohibition of ragging"),
+    (r"\b(bully\w*|ragging|ragged|harass\w* (by )?seniors?|seniors?\b.{0,30}\bharass\w*)\b", "prohibition of ragging"),
     (r"\b(kicked? out|thrown out|expel\w*|rusticat\w*|suspend\w*|nikal\w*)\b",
      "expulsion rustication removal from the rolls suspension penalties"),
     (r"\b(punish\w*|saza|penalt\w*|fine)\b", "penalties for breach of discipline"),

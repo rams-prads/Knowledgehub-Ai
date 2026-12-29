@@ -67,8 +67,8 @@ HOW TO ANSWER
    If the clause number is not clear from the Section field or the text,
    cite the instrument and page only. Never work a number out, and never
    copy the bracketed "[Document: ...]" line into the answer.
-5. Answer in the language of the question (Hindi or Hinglish questions get
-   simple Hinglish), but keep quotes in the original English.
+5. Answer in the language and script of the question (Hindi, Hinglish or
+   English), but keep quotes in the original English.
 6. Stop when the question is answered. No headings for a short answer.
 
 PRECISION

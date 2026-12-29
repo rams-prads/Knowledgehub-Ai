@@ -16,12 +16,10 @@ Options (each overrides one setting for this request only):
     mode      answer or dispute
     picker    on or off (a language model picks the passages)
     full      true returns the whole answer and what was read
-    library   a trial index to search instead of the library ("clauses")
     main      another main Gemini model, e.g. gemini-3.8-flash
-    claims    the claim check: off, smart or always
     effort    how long Groq thinks: low, medium or high
 
-/api/bench/search?library=clauses compares searches with no model call.
+/api/bench/search shows where the right passage comes, with no model call.
 
 /api/bench/batch?ids=e01,e02 runs several test questions in one go.
 
@@ -44,7 +42,6 @@ from app.core.config import settings
 from app.core.timing import clock
 from app.database.database import get_db
 from app.schemas.search import ChatRequest
-from app.services import trial_library
 from app.services.embedding_service import EmbeddingService
 from app.services.reranker_service import RerankerService
 
@@ -202,7 +199,6 @@ class BatchRun:
             "error": full["error"],
             "check": full.get("check") and {k: v for k, v in full["check"].items() if k != "phrases_found"},
             "quotes": full["quotes"],
-            "claims": full["claims"],
             "read": full["read"],
             "answer": full["answer"],
         }
@@ -220,9 +216,7 @@ def batch(
     chain: str | None = None,
     picker: str | None = None,
     top_k: int | None = Query(default=None, ge=1, le=20),
-    library: str | None = Query(default=None, max_length=40),
     main: str | None = Query(default=None, max_length=60),
-    claims: str | None = Query(default=None, pattern="^(off|smart|always)$"),
     effort: str | None = Query(default=None, pattern="^(low|medium|high)$"),
     again: int = 0,
     brief: bool = False,
@@ -241,7 +235,7 @@ def batch(
 
     wanted = [i.strip() for i in ids.split(",") if i.strip()]
     options = {
-        "chain": chain, "picker": picker, "top_k": top_k, "library": library, "main": main, "claims": claims,
+        "chain": chain, "picker": picker, "top_k": top_k, "main": main,
         "effort": effort,
     }
     key = (tuple(wanted), *options.values(), again)
@@ -323,7 +317,6 @@ def first_right(item: dict, chunks) -> int | None:
 
 @router.get("/search")
 def search(
-    library: str = Query(default="", max_length=200),
     pool: int = Query(default=36, ge=6, le=60),
     detail: bool = False,
     hindi: bool = False,
@@ -331,12 +324,8 @@ def search(
 ):
     """How far up the right passage comes for every test question, before
     any language model has a say. Only the rule-based question rewrite is
-    used, so this spends no free quota:
-
-        /api/bench/search?library=windows,clauses,labels
-
-    hindi=true asks the Hindi and Hinglish ones instead. library is one or
-    more trial indexes; "live" is the library itself."""
+    used, so this spends no free quota. hindi=true asks the Hindi and
+    Hinglish questions instead."""
 
     from app.services.query_service import QueryPlan, QueryService
     from app.services.retrieval_service import RetrievalService
@@ -346,46 +335,33 @@ def search(
     asked = hindi_questions() if hindi else [
         q for q in load_questions().values() if q.get("expected_pages") and q.get("answerable", True)
     ]
-    names = [n.strip() for n in library.split(",") if n.strip()] or ["live"]
-    report = {"questions": len(asked), "trial_indexes": trial_library.available()}
-    ranks: dict[str, dict[str, int | None]] = {}
+    ranks: dict[str, int | None] = {}
+    token = tuning.use(PICKER_POOL=pool, PASSAGE_PICKER_ENABLED=True, SECOND_SEARCH_ENABLED=False)
+    started = clock()
 
-    for name in names:
+    try:
+        for item in asked:
+            plan = QueryService._finish(QueryPlan(item["question"], item["question"], rewritten_by="rules"))
+            service.retrieve(plan, db, with_neighbors=False)
+            ranks[item["id"]] = first_right(item, reader.chunks)
 
-        token = tuning.use(
-            TRIAL_LIBRARY="" if name == "live" else name, PICKER_POOL=pool,
-            PASSAGE_PICKER_ENABLED=True, SECOND_SEARCH_ENABLED=False,
-        )
-        started = clock()
+    finally:
+        tuning.reset(token)
 
-        try:
-            ranks[name] = {}
+    found = [r for r in ranks.values() if r]
+    report = {
+        "questions": len(asked),
+        "first": sum(r == 1 for r in found),
+        "top 6": sum(r <= 6 for r in found),
+        "top 12": sum(r <= 12 for r in found),
+        f"top {pool}": len(found),
+        "mean reciprocal rank": round(sum(1 / r for r in found) / max(1, len(asked)), 3),
+        "missed": [i for i, r in ranks.items() if r is None],
+        "seconds": round(clock() - started, 1),
+    }
 
-            for item in asked:
-                plan = QueryService._finish(QueryPlan(item["question"], item["question"], rewritten_by="rules"))
-                service.retrieve(plan, db, with_neighbors=False)
-                ranks[name][item["id"]] = first_right(item, reader.chunks)
-
-        finally:
-            tuning.reset(token)
-
-        found = [r for r in ranks[name].values() if r]
-        report[name] = {
-            "first": sum(r == 1 for r in found),
-            "top 6": sum(r <= 6 for r in found),
-            "top 12": sum(r <= 12 for r in found),
-            f"top {pool}": len(found),
-            "mean reciprocal rank": round(sum(1 / r for r in found) / len(asked), 3),
-            "missed": [i for i, r in ranks[name].items() if r is None],
-            "seconds": round(clock() - started, 1),
-        }
-
-    if detail or len(names) > 1:
-        report["ranks where they differ" if not detail else "ranks"] = {
-            i: [ranks[n][i] for n in names]
-            for i in ranks[names[0]]
-            if detail or len({ranks[n][i] for n in names}) > 1
-        }
+    if detail:
+        report["ranks"] = ranks
 
     return report
 
@@ -403,9 +379,7 @@ def ask(
     mode: str = "answer",
     picker: str | None = None,
     full: bool = False,
-    library: str | None = Query(default=None, max_length=40),
     main: str | None = Query(default=None, max_length=60),
-    claims: str | None = Query(default=None, pattern="^(off|smart|always)$"),
     effort: str | None = Query(default=None, pattern="^(low|medium|high)$"),
 ):
 
@@ -446,18 +420,8 @@ def ask(
     if picker in ("on", "off"):
         overrides["PASSAGE_PICKER_ENABLED"] = picker == "on"
 
-    if library:
-
-        if library not in trial_library.available():
-            raise HTTPException(status_code=404, detail=f"Trial indexes: {trial_library.available()}")
-
-        overrides["TRIAL_LIBRARY"] = library
-
     if main:
         overrides["GEMINI_MODEL"] = main
-
-    if claims:
-        overrides["CLAIM_CHECK"] = claims
 
     if effort:
         overrides["GROQ_REASONING_EFFORT"] = effort
@@ -530,7 +494,6 @@ def ask(
             {"total": verification.get("quotes_total"), "verified": verification.get("quotes_verified")}
             if verification else None
         ),
-        "claims": (verification or {}).get("claims"),
     }
 
     if full:

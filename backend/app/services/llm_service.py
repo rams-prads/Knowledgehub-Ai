@@ -41,6 +41,7 @@ NEXT_MODEL_ERRORS = (LLMUnavailableError, genai_errors.APIError, httpx.HTTPError
 GROQ_RESERVE_SECONDS = 70
 # A failure that took at least this long is a stall, not a refusal.
 SLOW_FAILURE_SECONDS = 5
+LITE_REST_SECONDS = 90
 
 ALL_BUSY = (
     "Every AI model is busy or out of free quota right now. "
@@ -154,7 +155,10 @@ class LLMService:
         nothing to ask again; one that sat on the question does."""
 
         if settings.MODEL_REST_SECONDS > 0 and time.monotonic() - started >= SLOW_FAILURE_SECONDS:
-            LLMService._resting[name] = time.monotonic() + settings.MODEL_REST_SECONDS
+            # The lighter models recover quickly and are the better backup,
+            # so they are asked again sooner.
+            most = LITE_REST_SECONDS if "lite" in name else settings.MODEL_REST_SECONDS
+            LLMService._resting[name] = time.monotonic() + min(most, settings.MODEL_REST_SECONDS)
 
     @staticmethod
     def _give_up(configured: bool, last_error: Exception | None, not_configured: Exception | None):

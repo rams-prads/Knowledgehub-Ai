@@ -71,7 +71,9 @@ Return JSON with:
 - standalone_question: the latest message as one clear English question
   that makes sense with no conversation (resolve "it", "that", "and for
   X?"; translate Hindi or Hinglish). Keep the meaning exactly and add no
-  assumptions. Repeat an already clear English question unchanged.
+  assumptions. Repeat an already clear English question unchanged. On a
+  campus "seniors" and "juniors" are students, and seniors who trouble
+  juniors are ragging them, unless the message speaks of staff.
 - kind: "list" if it asks which, or how many, ordinances, statutes or
   documents there are; "overview" if it asks what a whole named ordinance
   or statute says or for a summary of it; otherwise "rule".

@@ -8,7 +8,6 @@
         → PromptBuilder       system rules + context + question
         → Gemini              answer (streamed)
         → VerificationService quotes and pages checked against the sources
-        → ClaimCheckService   figures and statements checked too (CLAIM_CHECK)
 
 The streaming variant reports each stage as it happens so the UI can show
 "Understanding the question → Searching → Writing" instead of a spinner.
@@ -21,7 +20,6 @@ from dataclasses import dataclass, field
 
 from sqlalchemy.orm import Session
 
-from app.core import tuning
 from app.core.config import settings
 from app.core.timing import Timer, clock
 from app.database.database import SessionLocal
@@ -29,7 +27,6 @@ from app.prompts.prompt_builder import PromptBuilder
 from app.prompts.templates import SMALL_TALK_PROMPT
 from app.providers.gemini_provider import RESTART, ChatTurn, LLMNotConfiguredError, LLMUnavailableError
 from app.schemas.search import ChatRequest
-from app.services.claim_check_service import ClaimCheckService
 from app.services.context_builder_service import ContextBuilderService
 from app.services.conversation_service import ConversationService
 from app.services.llm_service import LLMService
@@ -175,7 +172,6 @@ class ChatService:
         self.llm = LLMService()
         self.prompt_builder = PromptBuilder()
         self.verifier = VerificationService()
-        self.claims = ClaimCheckService(self.llm)
         self.conversations = ConversationService()
 
     # ------------------------------------------------------------- stages
@@ -374,10 +370,6 @@ class ChatService:
 
         payload = self._final_payload(prepared, answer)
 
-        if payload["verification"] is not None and tuning.get("CLAIM_CHECK") != "off":
-            report = self._check_claims(prepared, answer, payload)
-            answer = report.answer if report is not None and report.answer else answer
-
         try:
             payload.update(self.save(db, request, answer, payload, user_id))
         except Exception:
@@ -401,25 +393,6 @@ class ChatService:
             "query": prepared.query_info(),
             "confidence": prepared.confidence(),
         }
-
-    def _check_claims(self, prepared: Prepared, answer: str, payload: dict):
-        """Compare the answer's own sentences with the passages. The payload
-        takes the result, and the corrected answer when there is one."""
-
-        report = self.claims.check(
-            answer, prepared.plan.standalone, prepared.hits,
-            quotes_ok=payload["verification"]["status"] != "warning", timer=prepared.timer,
-        )
-
-        if report is None:
-            return None
-
-        if report.answer:
-            payload.update(self._final_payload(prepared, report.answer))
-
-        payload["verification"]["claims"] = report.as_dict()
-
-        return report
 
     # ----------------------------------------------------------- streaming
 
@@ -490,16 +463,6 @@ class ChatService:
                 mark = clock()
                 payload = self._final_payload(prepared, answer)
                 mark = prepared.timer.add("check quotes", mark)
-
-                if payload["verification"] is not None and tuning.get("CLAIM_CHECK") != "off":
-                    yield sse_event("status", {"stage": "checking", "message": "Checking the answer against the documents"})
-                    report = self._check_claims(prepared, answer, payload)
-                    mark = prepared.timer.add("check claims", mark)
-
-                    if report is not None and report.answer:
-                        answer = report.answer
-                        yield sse_event("reset", {"message": "Correcting the answer"})
-                        yield sse_event("delta", {"text": answer})
 
                 if payload["verification"] is not None:
                     yield sse_event("verification", payload["verification"])
