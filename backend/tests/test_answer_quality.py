@@ -171,7 +171,7 @@ def test_second_search_finds_what_the_first_missed():
     fresh = [Hit(fake_chunk(9, "the rule"), 0.4)]
     result = look(retrieval_with(picker(
         {"verdict": "not_found", "picks": [], "search_again": ["other words"]},
-        {"verdict": "answered", "picks": [1], "search_again": []},
+        {"verdict": "answered", "picks": [2], "search_again": []},
     ), fresh), pool)
 
     assert [h.chunk.text for h in result.hits] == ["the rule"]
@@ -204,7 +204,7 @@ def test_nothing_picked_first_gets_a_second_reading():
     pool = [Hit(fake_chunk(0, "the rule"), 0.5)]
     result = look(retrieval_with(picker(
         {"verdict": "not_found", "picks": [], "search_again": ["a"]},
-        {"verdict": "partly", "picks": [2], "search_again": []},
+        {"verdict": "partly", "picks": [1], "search_again": []},
     ), [Hit(fake_chunk(9, "x"), 0.4)]), pool)
 
     assert [h.chunk.text for h in result.hits] == ["the rule"]
