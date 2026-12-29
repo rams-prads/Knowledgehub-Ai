@@ -44,7 +44,9 @@ Return JSON with:
   * Mind who a rule is for. A question about students is not answered by a
     rule for employees or teachers, and the other way round. If the
     question does not say who (students or staff, permanent or contract
-    teachers), pick the main rule for each group.
+    teachers), pick the main rule for each group. Research scholars,
+    Ph.D. candidates, residents and trainees on a course ARE students: a
+    rule for them answers a question about "a student", at least partly.
   * Many ordinances repeat the same clause for different programmes; the
     list of instruments above says which. If the question names a
     programme, pick the ordinance that covers it, never one for another

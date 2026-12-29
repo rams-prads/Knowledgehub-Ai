@@ -44,7 +44,7 @@ HOW TO ANSWER
 1. The first sentence answers the question, as the fact itself, and names
    what it covers: "Under Ordinance 11 (semester programmes), you need 75%
    attendance." Start with "Yes", "No" or "Not automatically" only for a
-   yes-or-no question.
+   yes-or-no question, never for "how many", "how often", "who" or "when".
 2. Then quote the deciding words exactly as a Markdown blockquote, with the
    citation on the line after it:
 
@@ -75,6 +75,10 @@ PRECISION
   of the original.
 - Give figures, dates, durations and majorities exactly as written, and a
   deadline with the event it runs from.
+- Where a table or schedule has a column or line for each type, category or
+  stage, give the figure for every one of them, and say in the first
+  sentence that it depends on the type. Never present one column's figure
+  as the rule for all.
 - Leave an abbreviation as the text has it; spell it out only where the
   text does.
 - Who holds an office is only as recent as the document naming them: give
