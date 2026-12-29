@@ -59,12 +59,13 @@ class Settings(BaseSettings):
     # The same for the query rewrite on GEMINI_FAST_MODEL.
     GEMINI_FAST_THINKING_LEVEL: str = ""
     # Order the answer models are tried in: gemini (GEMINI_MODEL), groq,
-    # lite (GEMINI_FALLBACK_MODELS). Models left out are not used.
-    ANSWER_CHAIN: str = "gemini,groq,lite"
+    # lite (GEMINI_FALLBACK_MODELS). Models left out are not used. On the
+    # same questions the lite models kept closer to the text than Groq did,
+    # so they come before it.
+    ANSWER_CHAIN: str = "gemini,lite,groq"
 
-    # Groq, the second model. Answers go to GEMINI_MODEL first, then to
-    # Groq when Gemini is out of free quota or overloaded, then to
-    # GEMINI_FALLBACK_MODELS last. Empty key = Groq is skipped.
+    # Groq answers when Google's models are out of free quota or
+    # overloaded. Empty key = Groq is skipped.
     GROQ_API_KEY: str = ""
     GROQ_MODEL: str = "openai/gpt-oss-120b"
     GROQ_BASE_URL: str = "https://api.groq.com/openai/v1"
@@ -72,10 +73,10 @@ class Settings(BaseSettings):
     # counting the prompt and the answer together. The prompt is trimmed to
     # GROQ_MAX_INPUT_TOKENS, dropping the least relevant extracts first.
     GROQ_MAX_INPUT_TOKENS: int = 5000
-    GROQ_MAX_COMPLETION_TOKENS: int = 1800
-    # gpt-oss models take low, medium or high; low keeps the hidden
-    # reasoning short so more of the token budget goes to the answer.
-    GROQ_REASONING_EFFORT: str = "low"
+    GROQ_MAX_COMPLETION_TOKENS: int = 2400
+    # gpt-oss models take low, medium or high. On low it misread rules it
+    # got right on medium, for about a second more.
+    GROQ_REASONING_EFFORT: str = "medium"
     GROQ_TIMEOUT_SECONDS: int = 60
 
     # ---------------------------------------------------------- Embeddings

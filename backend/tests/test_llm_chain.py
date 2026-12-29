@@ -107,7 +107,31 @@ def test_gemini_main_answers_first(chain):
     assert service.groq.calls == 0
 
 
-def test_groq_answers_when_gemini_main_is_out_of_quota(chain):
+@pytest.fixture()
+def groq_second(monkeypatch):
+    """The order that can still be chosen in Settings."""
+
+    monkeypatch.setattr(settings, "ANSWER_CHAIN", "gemini,groq,lite")
+
+
+def test_the_lighter_gemini_answers_before_groq(chain):
+
+    service = chain({MAIN: "busy", LITE: "ok"}, "ok")
+
+    assert service.generate_answer("q") == f"gemini {LITE}"
+    assert stream(service) == [f"gemini {LITE}"]
+    assert service.groq.calls == 0
+
+
+def test_groq_answers_when_every_gemini_is_busy(chain):
+
+    service = chain({MAIN: "busy", LITE: "busy"}, "ok")
+
+    assert service.generate_answer("q") == "groq"
+    assert stream(service) == ["groq"]
+
+
+def test_groq_answers_when_gemini_main_is_out_of_quota(chain, groq_second):
 
     service = chain({MAIN: "busy", LITE: "ok"}, "ok")
     compact = lambda size: "short"
@@ -119,7 +143,7 @@ def test_groq_answers_when_gemini_main_is_out_of_quota(chain):
     assert [LITE] not in service.provider.calls
 
 
-def test_gemini_lite_is_the_last_resort(chain):
+def test_gemini_lite_is_the_last_resort(chain, groq_second):
 
     service = chain({MAIN: "busy", LITE: "ok"}, "busy")
 
@@ -127,7 +151,7 @@ def test_gemini_lite_is_the_last_resort(chain):
     assert stream(service) == [f"gemini {LITE}"]
 
 
-def test_a_half_answer_is_dropped_before_the_next_model_writes(chain):
+def test_a_half_answer_is_dropped_before_the_next_model_writes(chain, groq_second):
 
     service = chain({MAIN: "partial", LITE: "ok"}, "partial")
 
@@ -199,7 +223,7 @@ def test_gemini_main_leaves_time_for_groq(chain, monkeypatch):
     assert seen["groq"] - seen["main"] == pytest.approx(70, abs=1)
 
 
-def test_a_model_that_stalled_goes_last_for_a_while(chain, monkeypatch):
+def test_a_model_that_stalled_goes_last_for_a_while(chain, groq_second, monkeypatch):
 
     from app.services import llm_service
 

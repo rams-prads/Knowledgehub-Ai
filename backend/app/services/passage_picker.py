@@ -63,7 +63,10 @@ Return JSON with:
     that the question could mean, pick those; the verdict is then "partly".
   * Leave out passages that only mention the topic.
 - verdict: "answered" if the picks state the answer; "partly" if they
-  answer some of it; "not_found" if no passage does.
+  answer some of it, or answer it for some of the people it could mean;
+  "not_found" only if no passage has a rule on the point for any of them
+  ("a student" can be an undergraduate, a postgraduate, a research scholar
+  or a resident).
 - search_again: if the verdict is not "answered", up to 3 other short
   phrases, in the formal words such documents use, that the missing rule
   might be written in. Otherwise empty.

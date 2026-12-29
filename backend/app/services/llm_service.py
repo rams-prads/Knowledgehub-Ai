@@ -1,10 +1,11 @@
-"""The answer chain: Gemini's main model, then Groq, then Gemini's lighter
-models.
+"""The answer chain: Gemini's main model, then Gemini's lighter models,
+then Groq (ANSWER_CHAIN).
 
 Gemini's main model writes the best answers but allows few free requests a
-day. Once it is out of quota or overloaded, Groq answers (far more free
-requests a day). Gemini's lighter models are the last resort. A model that
-is not configured (no API key) is skipped.
+day. Once it is out of quota or overloaded, the lighter models answer (far
+more free requests a day). Groq, another company's service, is there for
+when Google's are all busy. A model that is not configured (no API key) is
+skipped.
 
 When a model stops partway through a streamed answer and the next model
 takes over, RESTART is yielded first so the reader drops the half answer.
@@ -107,6 +108,10 @@ class LLMService:
             if self.groq.configured:
                 main_deadline = deadline - min(GROQ_RESERVE_SECONDS, settings.LLM_DEADLINE_SECONDS / 2)
 
+        # The lighter models leave Groq its time only when it comes after.
+        groq_later = "lite" in order and "groq" in order[order.index("lite"):]
+        lite_deadline = main_deadline if groq_later else deadline
+
         available = {
             "gemini": (f"gemini {main[0]}", lambda a: getattr(gemini, method)(
                 a["prompt"], system=a["system"], history=a["history"], models=main,
@@ -121,7 +126,8 @@ class LLMService:
         if rest:
             available["lite"] = (f"gemini {', '.join(rest)}", lambda a: getattr(gemini, method)(
                 a["prompt"], system=a["system"], history=a["history"], models=rest,
-                deadline=deadline, **patience("lite"),
+                deadline=lite_deadline,
+                **patience("lite"),
             ))
 
         stages = [available[name] for name in order if name in available]
