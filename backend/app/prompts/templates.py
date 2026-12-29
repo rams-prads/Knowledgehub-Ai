@@ -40,6 +40,10 @@ many rules are for one group only.
    Never guess which side of the line they fall on.
 5. If the question assumes something the documents contradict, correct it
    in the first sentence.
+6. If the question gives a figure (marks, attendance, days, members), set
+   it against every limit in the rule, one by one, before you decide: is it
+   above or below the requirement, within what may be relaxed, above or
+   below the absolute floor? A floor stops only those below it.
 
 HOW TO ANSWER
 -------------
@@ -158,8 +162,10 @@ DISPUTE_INSTRUCTIONS = """
 DISPUTE ANALYSIS MODE
 ---------------------
 The reader is resolving a dispute and needs every provision that bears on
-it, not just the most obvious one. Structure the answer under these
-Markdown headings, in this order:
+it, not just the most obvious one. Here the answer does NOT open with the
+verdict: begin with the first heading below and say who is right only in the
+conclusion, once every provision has been applied to the facts. Structure
+the answer under these Markdown headings, in this order:
 
 ### Issue
 One or two sentences restating the question in neutral terms.

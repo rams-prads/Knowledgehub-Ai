@@ -61,6 +61,7 @@ class PromptBuilder:
         context: str,
         standalone_question: str | None = None,
         notes: str = "",
+        dispute: bool = False,
     ) -> str:
         """notes says what the instruments in the context are."""
 
@@ -79,6 +80,9 @@ class PromptBuilder:
         # full question for search; tell the model what it was read as.
         if standalone_question and standalone_question.strip() != question.strip():
             prompt += f"\n(Read in context, the question is: {standalone_question})\n"
+
+        if dispute:
+            prompt += '\n(Dispute analysis: start with "### Issue" and give the verdict only in the conclusion.)\n'
 
         language = answer_language(question)
 

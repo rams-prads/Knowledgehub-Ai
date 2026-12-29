@@ -385,3 +385,14 @@ def test_hindi_test_questions_take_the_pages_of_the_english_ones():
 
     assert len(rows) == 20 and all(row["expected_pages"] for row in rows)
     assert not {row["id"] for row in rows} & set(load_questions())
+
+
+def test_a_dispute_is_weighed_before_the_verdict():
+
+    from app.prompts.prompt_builder import PromptBuilder
+
+    builder = PromptBuilder()
+
+    assert 'start with "### Issue"' in builder.user_prompt("who is right", "context", dispute=True)
+    assert "Dispute analysis" not in builder.user_prompt("who is right", "context")
+    assert "does NOT open with the" in builder.system_prompt(mode="dispute")

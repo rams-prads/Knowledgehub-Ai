@@ -321,7 +321,9 @@ class ChatService:
         standalone = prepared.plan.standalone
 
         def prompt(extracts: str) -> str:
-            return self.prompt_builder.user_prompt(request.query, extracts, standalone, notes)
+            return self.prompt_builder.user_prompt(
+                request.query, extracts, standalone, notes, dispute=request.mode == "dispute" and kind == "rule",
+            )
 
         def compact(max_chars: int) -> str:
             return prompt(context(max(0, max_chars - len(prompt("")))))
