@@ -14,6 +14,14 @@ Options (each overrides one setting for this request only):
     pool      how many candidates the reranker reads
     top_k     extracts sent to the model
     mode      answer or dispute
+    picker    on or off (a language model picks the passages)
+    full      true returns the whole answer and what was read
+    main      another main Gemini model, e.g. gemini-3.8-flash
+    effort    how long Groq thinks: low, medium or high
+
+/api/bench/search shows where the right passage comes, with no model call.
+
+/api/bench/batch?ids=e01,e02 runs several test questions in one go.
 
 It runs the same code as a chat message, in one thread, so the overrides
 reach every stage.
@@ -21,13 +29,18 @@ reach every stage.
 
 import json
 import re
+import threading
 import time
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import StreamingResponse
+from sqlalchemy.orm import Session
 
 from app.core import tuning
+from app.core.config import settings
 from app.core.timing import clock
+from app.database.database import get_db
 from app.schemas.search import ChatRequest
 from app.services.embedding_service import EmbeddingService
 from app.services.reranker_service import RerankerService
@@ -37,7 +50,8 @@ router = APIRouter(prefix="/bench", tags=["Speed test"])
 # When this server instance started (this module loads at start-up).
 INSTANCE_STARTED = time.time()
 
-QUESTIONS_FILE = Path(__file__).resolve().parents[3] / "eval" / "questions.ggsipu.jsonl"
+EVAL_FOLDER = Path(__file__).resolve().parents[3] / "eval"
+QUESTION_FILES = [EVAL_FOLDER / "questions.ggsipu.jsonl", EVAL_FOLDER / "questions.everyday.jsonl"]
 
 _chat_service = None
 
@@ -55,22 +69,35 @@ def chat_service():
     return _chat_service
 
 
+def hindi_questions() -> list[dict]:
+    """Questions of the set again in Hindi or Hinglish, with the same
+    expected pages."""
+
+    known = load_questions()
+    lines = (EVAL_FOLDER / "questions.hindi.jsonl").read_text(encoding="utf-8").splitlines()
+    rows = [json.loads(line) for line in lines if line.strip()]
+
+    return [{**known[row["same_as"]], "id": row["id"], "question": row["question"]} for row in rows]
+
+
 def load_questions() -> dict[str, dict]:
 
     questions = {}
 
-    if not QUESTIONS_FILE.exists():
-        return questions
+    for path in QUESTION_FILES:
 
-    for line in QUESTIONS_FILE.read_text(encoding="utf-8").splitlines():
-
-        line = line.strip()
-
-        if not line or line.startswith("//"):
+        if not path.exists():
             continue
 
-        item = json.loads(line)
-        questions[item["id"]] = item
+        for line in path.read_text(encoding="utf-8").splitlines():
+
+            line = line.strip()
+
+            if not line or line.startswith("//"):
+                continue
+
+            item = json.loads(line)
+            questions[item["id"]] = item
 
     return questions
 
@@ -108,6 +135,237 @@ def questions():
     ]
 
 
+BRIEF_LEAVES_OUT = {"q", "first_s", "rewrite", "kind", "again", "stages", "check"}
+
+# Stop starting new questions this long into a batch; the host ends a
+# request at 300 s.
+BATCH_SECONDS = 235
+
+
+class BatchRun:
+    """One batch, worked through in its own thread. Browsers can send the
+    same request twice, and every question costs free quota, so requests
+    for the same batch share one run."""
+
+    def __init__(self, wanted: list[str], pause: float, options: dict):
+
+        self.wanted = wanted
+        self.pause = pause
+        self.options = options
+        self.rows: list[dict] = []
+        self.started = clock()
+        self.finished = False
+        threading.Thread(target=self._work, daemon=True).start()
+
+    def _work(self):
+
+        try:
+            while self.wanted and clock() - self.started < BATCH_SECONDS:
+
+                if self.rows:
+                    time.sleep(self.pause)
+
+                self.rows.append(self._row(self.wanted.pop(0)))
+
+        finally:
+            self.finished = True
+
+    def _row(self, name: str) -> dict:
+
+        try:
+            full = ask(
+                id=name, q=None, thinking=None, rewrite=None, rerank=None, pool=None,
+                mode="dispute" if name.startswith("d") else "answer", full=True, **self.options,
+            )
+        except Exception as error:
+            return {"id": name, "error": str(error)[:300]}
+
+        server = full["server"] or {}
+
+        return {
+            "id": name,
+            "q": full["question"],
+            "s": round(full["total_ms"] / 1000, 1),
+            "first_s": round((full["first_words_ms"] or 0) / 1000, 1),
+            "model": server.get("answer_model"),
+            "rewrite": server.get("rewritten_by"),
+            "kind": server.get("kind"),
+            "verdict": server.get("verdict"),
+            "again": server.get("searched_again"),
+            "stages": {k: v for k, v in (server.get("stages_ms") or {}).items() if v >= 300},
+            "failed": [
+                f"{e['event']}: {e['error'][:90]}" for e in server.get("events", []) if e.get("error")
+            ],
+            "error": full["error"],
+            "check": full.get("check") and {k: v for k, v in full["check"].items() if k != "phrases_found"},
+            "quotes": full["quotes"],
+            "read": full["read"],
+            "answer": full["answer"],
+        }
+
+
+_runs: dict[tuple, BatchRun] = {}
+_runs_lock = threading.Lock()
+
+
+@router.get("/batch")
+def batch(
+    ids: str = Query(max_length=600),
+    pause: float = Query(default=2.0, ge=0, le=60),
+    chars: int = Query(default=1500, ge=100, le=9000),
+    chain: str | None = None,
+    picker: str | None = None,
+    top_k: int | None = Query(default=None, ge=1, le=20),
+    main: str | None = Query(default=None, max_length=60),
+    effort: str | None = Query(default=None, pattern="^(low|medium|high)$"),
+    again: int = 0,
+    brief: bool = False,
+):
+    """Several test questions one after the other, each cut down to what a
+    person needs to judge the answer, one JSON line per question as it is
+    answered:
+
+        /api/bench/batch?ids=e01,e02,e03
+
+    Questions whose id starts with d run in dispute mode. pause spaces them
+    out for the free per-minute limits. Any left when time runs out are
+    listed on the last line. Asking for the same batch again shows the same
+    results; add again=1, again=2 ... to run it afresh. brief leaves out the
+    question and the timings of each stage."""
+
+    wanted = [i.strip() for i in ids.split(",") if i.strip()]
+    options = {
+        "chain": chain, "picker": picker, "top_k": top_k, "main": main,
+        "effort": effort,
+    }
+    key = (tuple(wanted), *options.values(), again)
+
+    with _runs_lock:
+
+        run = _runs.get(key)
+
+        if run is None:
+            run = _runs[key] = BatchRun(list(wanted), pause, options)
+
+    def lines():
+
+        sent = 0
+
+        while True:
+
+            finished = run.finished
+
+            while sent < len(run.rows):
+                row = dict(run.rows[sent])
+                row["answer"] = (row.get("answer") or "")[:chars]
+
+                if brief:
+                    row = {k: v for k, v in row.items() if v and k not in BRIEF_LEAVES_OUT}
+
+                yield json.dumps(row, ensure_ascii=False) + "\n"
+                sent += 1
+
+            if finished:
+                break
+
+            time.sleep(0.5)
+
+        yield json.dumps({"left": run.wanted, "batch": "finished", "total_s": round(clock() - run.started)}) + "\n"
+
+    return StreamingResponse(lines(), media_type="text/plain; charset=utf-8")
+
+
+class PoolReader:
+    """Takes the place of the passage picker and keeps what it was given."""
+
+    def __init__(self):
+        self.chunks = []
+
+    def pick(self, plan, chunks, limit, timer=None, notes=""):
+
+        from app.services.passage_picker import Picked
+
+        self.chunks = list(chunks)
+
+        return Picked("not_found", [], [])
+
+
+def first_right(item: dict, chunks) -> int | None:
+    """Where the first passage with the answer stands: it is on an expected
+    page and holds one of the expected phrases."""
+
+    from app.services.verification_service import normalise
+
+    pages = set(item.get("expected_pages") or [])
+    phrases = [" ".join(normalise(p)) for p in item.get("expected_phrases") or []]
+
+    for rank, chunk in enumerate(chunks, start=1):
+
+        if chunk.page_start is None:
+            continue
+
+        if not pages & set(range(chunk.page_start, (chunk.page_end or chunk.page_start) + 1)):
+            continue
+
+        text = " ".join(normalise(chunk.text))
+
+        if not phrases or any(phrase in text for phrase in phrases):
+            return rank
+
+    return None
+
+
+@router.get("/search")
+def search(
+    pool: int = Query(default=36, ge=6, le=60),
+    detail: bool = False,
+    hindi: bool = False,
+    db: Session = Depends(get_db),
+):
+    """How far up the right passage comes for every test question, before
+    any language model has a say. Only the rule-based question rewrite is
+    used, so this spends no free quota. hindi=true asks the Hindi and
+    Hinglish questions instead."""
+
+    from app.services.query_service import QueryPlan, QueryService
+    from app.services.retrieval_service import RetrievalService
+
+    service = RetrievalService()
+    service.picker = reader = PoolReader()
+    asked = hindi_questions() if hindi else [
+        q for q in load_questions().values() if q.get("expected_pages") and q.get("answerable", True)
+    ]
+    ranks: dict[str, int | None] = {}
+    token = tuning.use(PICKER_POOL=pool, PASSAGE_PICKER_ENABLED=True, SECOND_SEARCH_ENABLED=False)
+    started = clock()
+
+    try:
+        for item in asked:
+            plan = QueryService._finish(QueryPlan(item["question"], item["question"], rewritten_by="rules"))
+            service.retrieve(plan, db, with_neighbors=False)
+            ranks[item["id"]] = first_right(item, reader.chunks)
+
+    finally:
+        tuning.reset(token)
+
+    found = [r for r in ranks.values() if r]
+    report = {
+        "questions": len(asked),
+        "first": sum(r == 1 for r in found),
+        "top 6": sum(r <= 6 for r in found),
+        "top 12": sum(r <= 12 for r in found),
+        f"top {pool}": len(found),
+        "mean reciprocal rank": round(sum(1 / r for r in found) / max(1, len(asked)), 3),
+        "missed": [i for i, r in ranks.items() if r is None],
+        "seconds": round(clock() - started, 1),
+    }
+
+    if detail:
+        report["ranks"] = ranks
+
+    return report
+
+
 @router.get("/ask")
 def ask(
     id: str | None = None,
@@ -119,12 +377,16 @@ def ask(
     pool: int | None = Query(default=None, ge=1, le=60),
     top_k: int | None = Query(default=None, ge=1, le=20),
     mode: str = "answer",
+    picker: str | None = None,
+    full: bool = False,
+    main: str | None = Query(default=None, max_length=60),
+    effort: str | None = Query(default=None, pattern="^(low|medium|high)$"),
 ):
 
     item = None
 
     if id:
-        item = load_questions().get(id)
+        item = {**load_questions(), **{q["id"]: q for q in hindi_questions()}}.get(id)
 
         if item is None:
             raise HTTPException(status_code=404, detail=f"No test question {id}")
@@ -154,6 +416,15 @@ def ask(
 
     if pool:
         overrides["RERANK_POOL"] = pool
+
+    if picker in ("on", "off"):
+        overrides["PASSAGE_PICKER_ENABLED"] = picker == "on"
+
+    if main:
+        overrides["GEMINI_MODEL"] = main
+
+    if effort:
+        overrides["GROQ_REASONING_EFFORT"] = effort
 
     request = ChatRequest(
         query=q,
@@ -224,6 +495,14 @@ def ask(
             if verification else None
         ),
     }
+
+    if full:
+        result["answer"] = answer
+        # Where the model read, best first, without the neighbours.
+        result["read"] = [
+            f"{(s.get('section_title') or s.get('filename') or '')[:70]} p.{s.get('page_start')}"
+            for s in sources if not s.get("is_neighbor")
+        ][:12]
 
     if item:
         low = re.sub(r"\s+", " ", answer.lower())

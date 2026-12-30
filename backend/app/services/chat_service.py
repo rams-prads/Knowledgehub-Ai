@@ -2,8 +2,9 @@
 
     question + history
         → QueryService        standalone question, phrasings, keywords
-        → RetrievalService    hybrid search, rerank, confidence
-        → (not found?)        honest "not found" + nearest provisions, no LLM call
+        → RetrievalService    hybrid search, passages picked, second try
+          or OverviewService  a whole instrument, or the library's register
+        → (not found?)        honest "not found" + what was searched, no LLM call
         → PromptBuilder       system rules + context + question
         → Gemini              answer (streamed)
         → VerificationService quotes and pages checked against the sources
@@ -29,6 +30,7 @@ from app.schemas.search import ChatRequest
 from app.services.context_builder_service import ContextBuilderService
 from app.services.conversation_service import ConversationService
 from app.services.llm_service import LLMService
+from app.services.overview_service import instrument_notes, register_text, whole_context
 from app.services.query_service import QueryPlan, QueryService
 from app.services.retrieval_service import Hit, RetrievalResult, RetrievalService
 from app.services.verification_service import VerificationService
@@ -37,17 +39,10 @@ logger = logging.getLogger(__name__)
 
 RESTART_MESSAGE = "The answer stopped partway, so it is being written again"
 
-NO_CONTEXT_ANSWER = "I couldn't find this in the indexed documents."
-
-NOT_FOUND_HINT = (
-    "Try the exact term the rules use (for example \"Board of Management\" "
-    "rather than \"the board\"), or name the instrument (\"Ordinance 11\")."
-)
+NO_CONTEXT_ANSWER = "I couldn't find a rule on this in the library."
 
 # Per-message cap on history sent to Gemini (long answers repeat context).
 HISTORY_CHARS = 3000
-# Allowance for one extract's [Document | Section | Page] header line.
-EXTRACT_HEADER_CHARS = 200
 
 
 def sse_event(event: str, data: dict) -> str:
@@ -92,18 +87,32 @@ def build_sources(hits: list[Hit]) -> list[dict]:
     ]
 
 
-def not_found_answer(result: RetrievalResult) -> str:
+def not_found_answer(result: RetrievalResult, plan: QueryPlan, filenames: list[str]) -> str:
+    """What was looked for and where, and what to try next. It does not
+    list the nearest passages: when nothing answers, those are unrelated."""
 
-    answer = NO_CONTEXT_ANSWER
+    looked_for = [plan.standalone.strip().rstrip("?.! "), *result.searched_again]
+    phrases = ", ".join(f"“{phrase}”" for phrase in list(dict.fromkeys(p for p in looked_for if p))[:3])
+    lines = [NO_CONTEXT_ANSWER]
 
-    if result.nearest:
-        closest = "\n".join(f"- {hit_location(hit)}" for hit in result.nearest)
-        answer += (
-            "\n\nNone of the passages I found answers it directly. "
-            f"The closest provisions were:\n\n{closest}"
+    if filenames:
+        count = f"{len(filenames)} document" + ("s" if len(filenames) != 1 else "")
+        lines.append(
+            f"I searched {count} for {phrases}: "
+            + "; ".join(filenames[:8])
+            + (f"; and {len(filenames) - 8} more" if len(filenames) > 8 else "")
+            + ". The rule may be in a document that is not in the library, such as a campus "
+            "notice, hostel rules, a fee circular or the academic calendar."
         )
 
-    return f"{answer}\n\n{NOT_FOUND_HINT}"
+    lines.append(
+        "To get an answer:\n\n"
+        "- **Add a detail:** your programme, whether it is about students or staff, or the ordinance if you know it.\n"
+        "- **Add the document:** once the notice or circular is in the library, I can answer from it.\n"
+        "- **Ask the office:** your school or college office can confirm rules that are only in notices."
+    )
+
+    return "\n\n".join(lines)
 
 
 @dataclass
@@ -134,6 +143,11 @@ class Prepared:
             "variants": self.plan.variants,
             "keywords": self.plan.keywords,
             "rewritten_by": self.plan.rewritten_by,
+            "kind": self.plan.kind,
+            # Which model wrote the answer, kept with the saved chat so a
+            # weak answer can be traced (empty until it is written).
+            "answer_model": self.timer.notes.get("answer_model"),
+            "searched_again": self.result.searched_again if self.result else [],
         }
 
     def confidence(self) -> dict:
@@ -141,9 +155,10 @@ class Prepared:
         result = self.result
 
         return {
-            "found": bool(result and result.hits),
+            "found": self.fixed_answer is None and self.plan.needs_retrieval,
             "top_score": round(result.top_score, 4) if result and result.top_score is not None else None,
             "reranked": bool(result and result.reranked),
+            "verdict": result.verdict if result else None,
         }
 
 
@@ -199,17 +214,43 @@ class ChatService:
         mark = clock()
         history = self.history_turns(request, saved)
         mark = timer.add("load history", mark)
-        plan = self.query.plan(request.query, history, timer=timer)
+        index = self.retrieval.library(db) if db is not None else None
+        mark = timer.add("library index", mark)
+        contents = index.contents(self._scope(request)) if index is not None else ""
+        plan = self.query.plan(request.query, history, timer=timer, contents=contents)
         timer.add("rewrite question", mark)
         timer.note("rewritten_by", plan.rewritten_by)
+        timer.note("kind", plan.kind)
 
         return Prepared(plan=plan, history=history, timer=timer)
 
+    @staticmethod
+    def _scope(request: ChatRequest) -> set[str] | None:
+        """The documents this question is limited to, or None for all."""
+
+        if request.document_id:
+            return {request.document_id}
+
+        return set(request.document_ids) if request.document_ids is not None else None
+
     def search(self, prepared: Prepared, request: ChatRequest, db: Session) -> Prepared:
 
-        if not prepared.plan.needs_retrieval:
+        plan = prepared.plan
+
+        if not plan.needs_retrieval:
             prepared.system = SMALL_TALK_PROMPT.strip()
             prepared.prompt = request.query
+            return prepared
+
+        if plan.kind == "overview" and self._whole_instrument(prepared, request, db):
+            return prepared
+
+        index = self.retrieval.library(db)
+        scope = self._scope(request)
+        register = register_text(index, scope) if plan.kind == "list" and index and index.listed(scope) else ""
+
+        if register and plan.register_only:
+            self._ask(prepared, request, lambda room: register[:room], kind="list")
             return prepared
 
         top_k = request.top_k or (
@@ -217,62 +258,83 @@ class ChatService:
         )
 
         prepared.result = self.retrieval.retrieve(
-            prepared.plan,
+            plan,
             db,
             top_k=top_k,
             document_id=request.document_id,
             document_ids=request.document_ids,
             timer=prepared.timer,
         )
-        mark = clock()
+        hits = prepared.result.hits
 
-        if not prepared.result.hits:
-            prepared.fixed_answer = not_found_answer(prepared.result)
+        if not hits and not register:
+            filenames = sorted({
+                e.filename for e in (index.entries if index else []) if scope is None or e.document_id in scope
+            })
+            prepared.fixed_answer = not_found_answer(prepared.result, plan, filenames)
             return prepared
 
-        context = self.context_builder.build_context(prepared.result.hits)
+        def context(room: int) -> str:
+            left = max(room - len(register) - 2, 0) if register else room
+            extracts = self.context_builder.build_context(hits, max_characters=left) if hits else ""
+            return "\n\n".join(part for part in (register[:room], extracts) if part)
 
-        prepared.system = self.prompt_builder.system_prompt(
-            mode=request.mode, has_history=bool(prepared.history)
-        )
-        prepared.prompt = self.prompt_builder.user_prompt(
-            request.query, context, prepared.plan.standalone
-        )
-        prepared.compact = self._compactor(request, prepared)
-        prepared.timer.add("build prompt", mark)
-        prepared.timer.note("prompt_chars", len(prepared.prompt) + len(prepared.system or ""))
+        notes = instrument_notes(index, [hit.chunk for hit in hits])
+        self._ask(prepared, request, context, notes=notes, kind="list" if register else "rule")
 
         return prepared
 
-    def _compactor(self, request: ChatRequest, prepared: Prepared) -> Callable[[int], str]:
-        """A function that rebuilds the user prompt in at most max_chars,
-        keeping the highest-ranked extracts (hits are in relevance order)."""
+    def _whole_instrument(self, prepared: Prepared, request: ChatRequest, db: Session) -> bool:
+        """Set up an overview of a named instrument. False when the library
+        does not hold it; the question is then searched as usual."""
 
-        hits = prepared.hits
+        ids = list(self._scope(request) or []) or None
+        items, hits = self.retrieval.whole(db, prepared.plan.instruments[:1], ids)
+
+        if not hits:
+            return False
+
+        prepared.result = RetrievalResult(hits, None, False, nearest=hits[:3], verdict="answered")
+
+        def context(room: int) -> str:
+            return whole_context(hits, self.context_builder._render_run, room)[0]
+
+        notes = instrument_notes(self.retrieval.library(db), [hits[0].chunk])
+        self._ask(prepared, request, context, notes=notes, kind="overview", room=settings.OVERVIEW_MAX_CHARS)
+
+        return True
+
+    def _ask(
+        self,
+        prepared: Prepared,
+        request: ChatRequest,
+        context: Callable[[int], str],
+        notes: str = "",
+        kind: str = "rule",
+        room: int | None = None,
+    ) -> None:
+        """Fill in the prompts. context lays out the extracts in at most the
+        given number of characters, so the prompt can be built again,
+        smaller, for a model with a small token allowance."""
+
+        mark = clock()
+        standalone = prepared.plan.standalone
+
+        def prompt(extracts: str) -> str:
+            return self.prompt_builder.user_prompt(
+                request.query, extracts, standalone, notes, dispute=request.mode == "dispute" and kind == "rule",
+            )
 
         def compact(max_chars: int) -> str:
+            return prompt(context(max(0, max_chars - len(prompt("")))))
 
-            frame = len(self.prompt_builder.user_prompt(request.query, "", prepared.plan.standalone))
-            room = max(0, max_chars - frame)
-            chosen = []
-            used = 0
-
-            for hit in hits:
-
-                # The extract text plus its [Document | Section | Page] header.
-                size = len(hit.chunk.text) + EXTRACT_HEADER_CHARS
-
-                if used + size > room:
-                    continue
-
-                chosen.append(hit)
-                used += size
-
-            context = self.context_builder.build_context(chosen, max_characters=room) if chosen else ""
-
-            return self.prompt_builder.user_prompt(request.query, context, prepared.plan.standalone)
-
-        return compact
+        prepared.system = self.prompt_builder.system_prompt(
+            mode=request.mode, has_history=bool(prepared.history), kind=kind
+        )
+        prepared.prompt = prompt(context(room or settings.CONTEXT_MAX_CHARS))
+        prepared.compact = compact
+        prepared.timer.add("build prompt", mark)
+        prepared.timer.note("prompt_chars", len(prepared.prompt) + len(prepared.system))
 
     def prepare(self, request: ChatRequest, db: Session, user_id: str | None = None) -> Prepared:
 
@@ -305,7 +367,7 @@ class ChatService:
         else:
             answer = self.llm.generate_answer(
                 prepared.prompt, system=prepared.system, history=prepared.history,
-                compact=prepared.compact,
+                compact=prepared.compact, timer=prepared.timer,
             )
 
         payload = self._final_payload(prepared, answer)

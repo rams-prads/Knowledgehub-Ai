@@ -18,6 +18,7 @@ from collections.abc import Callable
 
 import httpx
 
+from app.core import tuning
 from app.core.config import settings
 from app.providers.gemini_provider import ChatTurn, LLMNotConfiguredError, LLMUnavailableError
 
@@ -31,6 +32,8 @@ MESSAGE_OVERHEAD_CHARS = 40
 # Groq gets the last exchange only, shortened: the extracts matter more.
 HISTORY_TURNS = 2
 HISTORY_TURN_CHARS = 600
+# Room for a small JSON reply, the model's short reasoning included.
+JSON_MAX_TOKENS = 700
 
 QUESTION_MARKER = "================ USER QUESTION"
 EXTRACT_MARKER = "\n[Document: "
@@ -151,19 +154,21 @@ class GroqProvider:
         return messages
 
     @staticmethod
-    def _body(messages: list[dict], stream: bool, json_mode: bool = False) -> dict:
+    def _body(
+        messages: list[dict], stream: bool, json_mode: bool = False, max_tokens: int | None = None
+    ) -> dict:
 
         body = {
             "model": settings.GROQ_MODEL,
             "messages": messages,
-            "max_completion_tokens": settings.GROQ_MAX_COMPLETION_TOKENS,
+            "max_completion_tokens": max_tokens or settings.GROQ_MAX_COMPLETION_TOKENS,
             "stream": stream,
         }
 
         # gpt-oss models think before they answer. Keep that short, and
         # leave it out of the response.
         if settings.GROQ_MODEL.startswith("openai/gpt-oss"):
-            body["reasoning_effort"] = settings.GROQ_REASONING_EFFORT
+            body["reasoning_effort"] = tuning.get("GROQ_REASONING_EFFORT")
             body["include_reasoning"] = False
 
         if json_mode:
@@ -236,7 +241,9 @@ class GroqProvider:
 
         return data["choices"][0]["message"].get("content") or ""
 
-    def generate_json(self, prompt: str, schema: dict, system: str | None = None) -> dict:
+    def generate_json(
+        self, prompt: str, schema: dict, system: str | None = None, budget: float | None = None
+    ) -> dict:
 
         # JSON mode works on every Groq chat model; the schema goes in the
         # instructions so the model knows the shape to return.
@@ -247,7 +254,13 @@ class GroqProvider:
         ).strip()
 
         system, prompt, _ = self.fit(system, prompt, None)
-        data = self._post(self._body(self._messages(system, prompt, []), stream=False, json_mode=True))
+        # Groq counts the room kept for the reply against its per-minute
+        # limit, so a small reply asks for little and leaves the rest for
+        # the answer itself.
+        data = self._post(
+            self._body(self._messages(system, prompt, []), stream=False, json_mode=True, max_tokens=JSON_MAX_TOKENS),
+            time.monotonic() + max(budget, 5) if budget else None,
+        )
 
         try:
             return json.loads(data["choices"][0]["message"].get("content") or "{}")

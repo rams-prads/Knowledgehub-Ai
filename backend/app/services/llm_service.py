@@ -1,10 +1,11 @@
-"""The answer chain: Gemini's main model, then Groq, then Gemini's lighter
-models.
+"""The answer chain: Gemini's main model, then Gemini's lighter models,
+then Groq (ANSWER_CHAIN).
 
 Gemini's main model writes the best answers but allows few free requests a
-day. Once it is out of quota or overloaded, Groq answers (far more free
-requests a day). Gemini's lighter models are the last resort. A model that
-is not configured (no API key) is skipped.
+day. Once it is out of quota or overloaded, the lighter models answer (far
+more free requests a day). Groq, another company's service, is there for
+when Google's are all busy. A model that is not configured (no API key) is
+skipped.
 
 When a model stops partway through a streamed answer and the next model
 takes over, RESTART is yielded first so the reader drops the half answer.
@@ -38,6 +39,9 @@ NEXT_MODEL_ERRORS = (LLMUnavailableError, genai_errors.APIError, httpx.HTTPError
 # Seconds of the question's time budget kept back for Groq, so a slow
 # Gemini cannot use up all of it.
 GROQ_RESERVE_SECONDS = 70
+# A failure that took at least this long is a stall, not a refusal.
+SLOW_FAILURE_SECONDS = 5
+LITE_REST_SECONDS = 90
 
 ALL_BUSY = (
     "Every AI model is busy or out of free quota right now. "
@@ -75,31 +79,24 @@ class LLMService:
         dict of arguments and returns a result or a stream."""
 
         gemini = self.provider
-        main = [settings.GEMINI_MODEL]
-        rest = [m for m in settings.gemini_models if m not in main]
-
-        if kind == "json":
-            # Query rewriting stays on Gemini's fast model, as before. It
-            # does not fall back to Groq: Groq's per-minute token cap is kept
-            # for the answer, and search has a rule-based fallback anyway.
-            gemini_json = ("gemini", lambda a: gemini.generate_json(
-                a["prompt"], schema=a["schema"], system=a["system"],
-                models=[settings.GEMINI_FAST_MODEL, *settings.gemini_models],
-            ))
-
-            # QUERY_REWRITE_PROVIDER=groq asks Groq first (faster), with
-            # Gemini's fast model as the fallback.
-            if str(tuning.get("QUERY_REWRITE_PROVIDER")).strip().lower() == "groq" and self.groq.configured:
-                return [
-                    (f"groq {settings.GROQ_MODEL}", lambda a: self.groq.generate_json(
-                        a["prompt"], schema=a["schema"], system=a["system"],
-                    )),
-                    gemini_json,
-                ]
-
-            return [gemini_json]
+        main = [tuning.get("GEMINI_MODEL")]
+        rest = [m for m in settings.gemini_models if m not in (*main, settings.GEMINI_MODEL)]
 
         method = "generate_stream" if kind == "stream" else "generate"
+
+        order = [name.strip().lower() for name in str(tuning.get("ANSWER_CHAIN")).split(",")]
+        order = list(dict.fromkeys(order))
+
+        def patience(name):
+            """A stalled stream is dropped sooner while another model is
+            still waiting to be asked."""
+
+            if kind != "stream":
+                return {}
+
+            later = [n for n in order[order.index(name) + 1:] if n != "groq" or self.groq.configured] if name in order else []
+
+            return {"silence": settings.GEMINI_FIRST_WORDS_SECONDS} if later else {}
 
         # One time budget for the whole chain (LLM_DEADLINE_SECONDS), with
         # part of it held back for Groq when Groq is set up.
@@ -112,10 +109,14 @@ class LLMService:
             if self.groq.configured:
                 main_deadline = deadline - min(GROQ_RESERVE_SECONDS, settings.LLM_DEADLINE_SECONDS / 2)
 
+        # The lighter models leave Groq its time only when it comes after.
+        groq_later = "lite" in order and "groq" in order[order.index("lite"):]
+        lite_deadline = main_deadline if groq_later else deadline
+
         available = {
             "gemini": (f"gemini {main[0]}", lambda a: getattr(gemini, method)(
                 a["prompt"], system=a["system"], history=a["history"], models=main,
-                deadline=main_deadline,
+                deadline=main_deadline, **patience("gemini"),
             )),
             "groq": (f"groq {settings.GROQ_MODEL}", lambda a: getattr(self.groq, method)(
                 a["prompt"], system=a["system"], history=a["history"], compact=compact,
@@ -126,13 +127,38 @@ class LLMService:
         if rest:
             available["lite"] = (f"gemini {', '.join(rest)}", lambda a: getattr(gemini, method)(
                 a["prompt"], system=a["system"], history=a["history"], models=rest,
-                deadline=deadline,
+                deadline=lite_deadline,
+                **patience("lite"),
             ))
 
-        order = [name.strip().lower() for name in str(tuning.get("ANSWER_CHAIN")).split(",")]
-        stages = [available[name] for name in dict.fromkeys(order) if name in available]
+        stages = [available[name] for name in order if name in available]
 
         return stages or list(available.values())
+
+    # Models that kept someone waiting and wrote nothing: name → when they
+    # may go first again. Kept per server copy.
+    _resting: dict[str, float] = {}
+
+    def _rested(self, stages):
+        """The stages with any resting model moved to the end: on a day when
+        Gemini's main model stalls, only one question in a while pays for
+        finding that out."""
+
+        now = time.monotonic()
+        resting = [stage for stage in stages if LLMService._resting.get(stage[0], 0) > now]
+
+        return [stage for stage in stages if stage not in resting] + resting
+
+    @staticmethod
+    def _rest(name: str, started: float):
+        """Called when a model failed. One that refused at once costs
+        nothing to ask again; one that sat on the question does."""
+
+        if settings.MODEL_REST_SECONDS > 0 and time.monotonic() - started >= SLOW_FAILURE_SECONDS:
+            # The lighter models recover quickly and are the better backup,
+            # so they are asked again sooner.
+            most = LITE_REST_SECONDS if "lite" in name else settings.MODEL_REST_SECONDS
+            LLMService._resting[name] = time.monotonic() + min(most, settings.MODEL_REST_SECONDS)
 
     @staticmethod
     def _give_up(configured: bool, last_error: Exception | None, not_configured: Exception | None):
@@ -151,6 +177,8 @@ class LLMService:
 
             if timer:
                 timer.event(f"{label}: trying {name}")
+
+            started = time.monotonic()
 
             try:
                 result = call(arguments)
@@ -173,6 +201,9 @@ class LLMService:
                 if timer:
                     timer.event(f"{label}: {name} failed", error=str(error)[:160])
 
+                if label == "answer":
+                    self._rest(name, started)
+
         self._give_up(configured, last_error, not_configured)
 
     # ---------------------------------------------------------------- API
@@ -187,7 +218,7 @@ class LLMService:
     ) -> str:
 
         return self._run(
-            self._stages("answer", compact),
+            self._rested(self._stages("answer", compact)),
             {"prompt": prompt, "system": system, "history": history},
             timer,
         )
@@ -205,10 +236,11 @@ class LLMService:
         last_error = not_configured = None
         configured = False
 
-        for name, call in self._stages("stream", compact):
+        for name, call in self._rested(self._stages("stream", compact)):
 
             produced = False
             first = True
+            started = time.monotonic()
 
             if timer:
                 timer.event(f"answer: trying {name}")
@@ -254,16 +286,40 @@ class LLMService:
                 # The next model writes the answer from the start.
                 if produced:
                     yield RESTART
+                else:
+                    self._rest(name, started)
 
         self._give_up(configured, last_error, not_configured)
 
     def generate_json(
-        self, prompt: str, schema: dict, system: str | None = None, timer: Timer | None = None
+        self,
+        prompt: str,
+        schema: dict,
+        system: str | None = None,
+        timer: Timer | None = None,
+        label: str = "rewrite",
+        budget: float | None = None,
+        groq_prompt: str | None = None,
     ) -> dict:
+        """A small structured answer (rewriting a question, picking
+        passages) from Gemini's small models.
 
-        return self._run(
-            self._stages("json"),
-            {"prompt": prompt, "schema": schema, "system": system},
-            timer,
-            label="rewrite",
-        )
+        groq_prompt is a short version of the prompt for Groq, asked only
+        when Gemini fails: Groq's per-minute allowance is mostly needed for
+        the answer. Without it Groq is not asked. With
+        QUERY_REWRITE_PROVIDER=groq it is asked first."""
+
+        gemini = ("gemini", lambda a: self.provider.generate_json(
+            prompt, schema=schema, system=system, budget=budget,
+        ))
+        stages = [gemini]
+
+        if groq_prompt and self.groq.configured:
+
+            groq = (f"groq {settings.GROQ_MODEL}", lambda a: self.groq.generate_json(
+                groq_prompt, schema=schema, system=system, budget=budget,
+            ))
+            first = str(tuning.get("QUERY_REWRITE_PROVIDER")).strip().lower() == "groq"
+            stages = [groq, gemini] if first else [gemini, groq]
+
+        return self._run(stages, {}, timer, label=label)

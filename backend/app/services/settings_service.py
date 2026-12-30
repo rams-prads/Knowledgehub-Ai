@@ -31,9 +31,9 @@ logger = logging.getLogger(__name__)
 REFRESH_SECONDS = 20
 
 ANSWER_ORDERS = [
+    ("gemini,lite,groq", "Gemini, then Gemini Lite, then Groq"),
     ("gemini,groq,lite", "Gemini, then Groq, then Gemini Lite"),
     ("groq,gemini,lite", "Groq, then Gemini, then Gemini Lite"),
-    ("gemini,lite,groq", "Gemini, then Gemini Lite, then Groq"),
     ("lite,groq,gemini", "Gemini Lite, then Groq, then Gemini"),
 ]
 

@@ -50,3 +50,19 @@ def test_budget_drops_whole_trailing_runs():
 
     assert "a" * 100 in context
     assert "b" * 100 not in context
+
+
+def test_budget_drops_the_least_relevant_not_the_last_in_the_document():
+    # Best match first: it sits at the end of the document.
+    chunks = [
+        (fake_chunk(50, "penalty " * 60, section_title="S50"), 0.1),
+        (fake_chunk(3, "notice " * 60, section_title="S3"), 0.2),
+        (fake_chunk(1, "filler " * 60, section_title="S1"), 0.3),
+    ]
+
+    context = ContextBuilderService().build_context(chunks, max_characters=1300)
+
+    assert "S50" in context and "S3" in context
+    assert "S1 " not in context and "filler" not in context
+    # What is kept reads in document order.
+    assert context.index("S3") < context.index("S50")
